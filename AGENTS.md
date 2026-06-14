@@ -1,0 +1,44 @@
+# clash-cli — Clash subscription & mihomo proxy CLI
+
+## Project
+- Node.js CLI tool, ESM-only, bundled with **tsdown** → `dist/index.mjs`
+- Entry: `src/index.ts` (commander, preAction mihomo check)
+- Config storage: `~/.config/ryucode/clash-cli/` (override with `CLASH_CLI_HOME` env)
+- Packaged as `@ryucode/clash-cli`, published to npm
+
+## Commands
+| Task | Command |
+|---|---|
+| Build | `npm run build` (tsdown) |
+| Dev run | `npm run dev` or `npx tsx src/index.ts` |
+| Test | `npm test` (tsx --test 'src/**/*.test.ts') |
+| Lint | `npm run lint` (eslint src/) |
+| Format | `npm run format` (prettier) |
+
+## Architecture
+```
+src/
+├── index.ts              # CLI entry: commander, preAction mihomo check
+├── lib/
+│   ├── paths.ts          # ~/.config/ryucode/clash-cli/ path constants, ensureDir
+│   ├── config-store.ts   # Config CRUD (JSON file + YAML downloads via fetch)
+│   └── mihomo.ts         # check/start/stop mihomo process, REST API helpers
+└── commands/
+    ├── config.ts         # config list | add <url> | delete <id> | use <name|id>
+    ├── proxy.ts          # proxy start [name|id] | stop
+    └── switch.ts         # fzf proxy node selector → mihomo API switch
+```
+
+## Conventions
+- **TypeScript strict**, Node16 moduleResolution, target node18+
+- **node:test** runner with `tsx --test`; test files co-located as `*.test.ts`
+- Tests use `/tmp` via `CLASH_CLI_HOME` env var; dynamic `await import()` after setting it
+- `node:test` mocks: use `mock.method(globalThis, 'fetch', …)`; `mock.restoreAll()` in afterEach/after
+- node built-in modules imported with `node:` prefix
+- `.js` extension in relative imports (Node16 ESM convention)
+- No `node:child_process` execSync mocking — non-configurable property; test positive paths only
+
+## Notes
+- `.gitignore` only has `**/node_modules/**` — `dist/` may need re-adding
+- mihomo must be in PATH for any command to work (preAction hook)
+- `switch` command requires `fzf` installed separately

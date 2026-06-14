@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+import { Command } from 'commander';
+import { checkMihomo } from './lib/mihomo.js';
+import { configCmd } from './commands/config.js';
+import { proxyCmd } from './commands/proxy.js';
+import { runSwitch } from './commands/switch.js';
+
+const program = new Command();
+
+program
+  .name('clash-cli')
+  .description('Manage clash subscriptions and mihomo proxy')
+  .version('1.0.0');
+
+// Pre-action hook: verify mihomo is installed
+program.hook('preAction', () => {
+  if (!checkMihomo()) {
+    console.error('❌ mihomo is not installed or not found in PATH.');
+    console.error('   Please install mihomo first: https://github.com/MetaCubeX/mihomo');
+    process.exit(1);
+  }
+});
+
+// Register sub-commands
+program.addCommand(configCmd);
+program.addCommand(proxyCmd);
+
+// Standalone switch command
+program
+  .command('switch')
+  .description(
+    'Select and switch to a proxy node using fzf (requires fzf installed)',
+  )
+  .action(() => {
+    runSwitch().catch((err: unknown) => {
+      console.error(
+        `❌ Error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      process.exit(1);
+    });
+  });
+
+program.parse();
