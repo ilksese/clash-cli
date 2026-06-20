@@ -89,7 +89,11 @@ configCmd
     if (isRunning()) {
       const configPath = getConfigFilePath(config.fileName);
       stopMihomo();
-      const pid = startMihomo(configPath);
-      console.log(`🔄 Restarted proxy with new config (PID: ${pid})`);
+      try {
+        const pid = await startMihomo(configPath);
+        console.log(`🔄 Restarted proxy with new config (PID: ${pid})`);
+      } catch (err) {
+        console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+      }
     }
   });

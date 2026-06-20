@@ -12,18 +12,44 @@ export function checkMihomo(): boolean {
   }
 }
 
-export function startMihomo(configPath: string): number {
+export async function startMihomo(configPath: string, timeout = 2000): Promise<number> {
   ensureBaseDirs();
   stopMihomoIfRunning();
 
+  const stdoutChunks: Buffer[] = [];
   const child = spawn('mihomo', ['-d', paths.configsDir, '-f', configPath], {
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
 
-  child.unref();
-
   const pid = child.pid!;
+
+  // Wait briefly to confirm the process is still alive
+  const exited = new Promise<{ code: number | null; log: string }>((resolve) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutChunks.push(chunk);
+    });
+    child.on('close', (code) => {
+      const log = Buffer.concat(stdoutChunks).toString('utf-8');
+      resolve({ code, log });
+    });
+  });
+
+  const race = Promise.race([
+    exited,
+    new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), timeout)),
+  ]);
+
+  const result = await race;
+
+  if (result !== 'timeout') {
+    const lines = result.log.split('\n').filter((l) => l.trim());
+    const msg = lines.length > 0 ? lines[lines.length - 1] : `mihomo exited with code ${result.code}`;
+    throw new Error(msg);
+  }
+
+  // Process is still running – detach and record PID
+  child.unref();
   fs.writeFileSync(paths.pidFile, String(pid), 'utf-8');
 
   return pid;

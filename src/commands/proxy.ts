@@ -48,10 +48,15 @@ proxyCmd
     }
 
     const configPath = getConfigFilePath(config.fileName);
-    const pid = startMihomo(configPath);
-    console.log(`✅ Proxy started with config: ${config.name}`);
-    console.log(`   PID: ${pid}`);
-    console.log(`   Config: ${configPath}`);
+    try {
+      const pid = await startMihomo(configPath);
+      console.log(`✅ Proxy started with config: ${config.name}`);
+      console.log(`   PID: ${pid}`);
+      console.log(`   Config: ${configPath}`);
+    } catch (err) {
+      console.error(`❌ Failed to start proxy: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
   });
 
 proxyCmd
