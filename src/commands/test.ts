@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import fs from 'node:fs';
 import { paths, ensureBaseDirs } from '../lib/paths.js';
-import { getProxies, testProxyDelay } from '../lib/mihomo.js';
+import { getProxies, getMode, testProxyDelay } from '../lib/mihomo.js';
 
 const BUILTIN_URLS = [
   'https://www.google.com',
@@ -63,11 +63,12 @@ async function runTest(): Promise<void> {
   }
 
   const proxyName = globalProxy.now;
+  const mode = await getMode();
   const customDomains = readCustomDomains();
   const customUrls = customDomains.map(normalizeUrl);
   const allUrls = [...BUILTIN_URLS, ...customUrls];
 
-  console.log(`Testing proxy: ${proxyName}\n`);
+  console.log(`Proxy: ${proxyName}  Mode: ${mode.mode}\n`);
 
   let passed = 0;
   let failed = 0;

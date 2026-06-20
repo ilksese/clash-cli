@@ -5,7 +5,7 @@ import {
   setCurrentConfig,
   getConfigFilePath,
 } from '../lib/config-store.js';
-import { isRunning, getPid, startMihomo, stopMihomo } from '../lib/mihomo.js';
+import { isRunning, getPid, getMode, startMihomo, stopMihomo } from '../lib/mihomo.js';
 
 export const proxyCmd = new Command('proxy')
   .description('Manage mihomo proxy process');
@@ -50,8 +50,10 @@ proxyCmd
     const configPath = getConfigFilePath(config.fileName);
     try {
       const pid = await startMihomo(configPath);
+      const mode = await getMode();
       console.log(`✅ Proxy started with config: ${config.name}`);
-      console.log(`   PID: ${pid}`);
+      console.log(`   PID:   ${pid}`);
+      console.log(`   Mode:  ${mode.mode}`);
       console.log(`   Config: ${configPath}`);
       console.log(`   💡 Run "eval "$(clash-cli env proxy)"" to enable proxy in this terminal.`);
     } catch (err) {
