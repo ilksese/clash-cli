@@ -63,6 +63,12 @@ clash-cli env init --source=github          # 显式指定 GitHub
 
 文件已存在时自动跳过。
 
+**导出代理环境变量（临时生效）：**
+```bash
+eval "$(clash-cli env proxy)"
+```
+执行后当前终端 `curl`、`brew` 等命令通过代理访问，关闭终端后失效。
+
 ### 3. 代理控制
 
 **启动代理：**
