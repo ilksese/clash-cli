@@ -50,6 +50,8 @@ export async function startMihomo(configPath: string, timeout = 2000): Promise<n
 
   // Process is still running – detach and record PID
   child.unref();
+  child.stdout?.removeAllListeners('data');
+  child.stdout?.destroy();
   fs.writeFileSync(paths.pidFile, String(pid), 'utf-8');
 
   return pid;
@@ -140,6 +142,29 @@ export function getApiPort(configPath: string): number {
     // Ignore parse errors
   }
   return 9090; // default mihomo API port
+}
+
+export interface ProxyPorts {
+  httpPort: number;
+  socksPort: number;
+}
+
+export function getProxyPorts(configPath: string): ProxyPorts {
+  try {
+    const content = fs.readFileSync(configPath, 'utf-8');
+    const parsed = yaml.load(content) as Record<string, unknown> | null;
+    if (parsed) {
+      const httpPort =
+        (typeof parsed['mixed-port'] === 'number' ? parsed['mixed-port'] : undefined) ??
+        (typeof parsed.port === 'number' ? parsed.port : 7890);
+      const socksPort =
+        typeof parsed['socks-port'] === 'number' ? parsed['socks-port'] : 7891;
+      return { httpPort, socksPort };
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return { httpPort: 7890, socksPort: 7891 };
 }
 
 async function apiCall<T>(

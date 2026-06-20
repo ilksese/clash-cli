@@ -1,6 +1,8 @@
 import { Command } from 'commander';
 import fs from 'node:fs';
 import { paths, ensureBaseDirs } from '../lib/paths.js';
+import { getConfig, getCurrentConfig, getConfigFilePath } from '../lib/config-store.js';
+import { getProxyPorts } from '../lib/mihomo.js';
 
 const FILES: { name: string; urlPath: string }[] = [
   { name: 'geoip.metadb', urlPath: 'geoip.metadb' },
@@ -62,4 +64,31 @@ envCmd
     }
 
     console.log('✅ Environment initialized');
+  });
+
+envCmd
+  .command('proxy')
+  .description('Print proxy environment variables for eval')
+  .action(() => {
+    const current = getCurrentConfig();
+    if (!current) {
+      console.error('❌ No current config. Use "clash-cli config use <name>" first.');
+      process.exit(1);
+    }
+
+    const config = getConfig(current.configId);
+    if (!config) {
+      console.error('❌ Current config not found. Please add a config first.');
+      process.exit(1);
+    }
+
+    const configPath = getConfigFilePath(config.fileName);
+    if (!fs.existsSync(configPath)) {
+      console.error(`❌ Config file not found: ${configPath}`);
+      process.exit(1);
+    }
+
+    const { httpPort, socksPort } = getProxyPorts(configPath);
+    const line = `export https_proxy=http://127.0.0.1:${httpPort} && export http_proxy=http://127.0.0.1:${httpPort} && export all_proxy=socks5://127.0.0.1:${socksPort}`;
+    console.log(line);
   });
