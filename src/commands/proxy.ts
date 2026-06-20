@@ -5,7 +5,7 @@ import {
   setCurrentConfig,
   getConfigFilePath,
 } from '../lib/config-store.js';
-import { isRunning, startMihomo, stopMihomo } from '../lib/mihomo.js';
+import { isRunning, getPid, startMihomo, stopMihomo } from '../lib/mihomo.js';
 
 export const proxyCmd = new Command('proxy')
   .description('Manage mihomo proxy process');
@@ -52,6 +52,26 @@ proxyCmd
     console.log(`✅ Proxy started with config: ${config.name}`);
     console.log(`   PID: ${pid}`);
     console.log(`   Config: ${configPath}`);
+  });
+
+proxyCmd
+  .command('status')
+  .description('Show proxy process status')
+  .action(() => {
+    const running = isRunning();
+    const current = getCurrentConfig();
+
+    if (running) {
+      const pid = getPid();
+      console.log('✅ Proxy is running');
+      console.log(`   PID:    ${pid}`);
+    } else {
+      console.log('⚠️  Proxy is not running');
+    }
+
+    if (current) {
+      console.log(`   Config: ${current.configName} (ID: ${current.configId})`);
+    }
   });
 
 proxyCmd

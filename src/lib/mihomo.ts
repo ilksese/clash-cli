@@ -80,7 +80,7 @@ export function isRunning(): boolean {
   }
 }
 
-function getPid(): number | null {
+export function getPid(): number | null {
   if (!fs.existsSync(paths.pidFile)) {
     return null;
   }
