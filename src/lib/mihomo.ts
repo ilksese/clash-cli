@@ -225,3 +225,17 @@ export async function testProxyDelay(
   }
   return response.json() as Promise<DelayResult>;
 }
+
+export interface ModeConfig {
+  mode: string;
+}
+
+export async function getMode(port?: number): Promise<ModeConfig> {
+  const apiPort = port ?? (await detectRunningPort());
+  return apiCall<ModeConfig>('GET', '/configs', apiPort);
+}
+
+export async function setMode(mode: string, port?: number): Promise<void> {
+  const apiPort = port ?? (await detectRunningPort());
+  await apiCall<ModeConfig>('PUT', '/configs', apiPort, { mode });
+}

@@ -81,7 +81,18 @@ clash-cli proxy stop
 clash-cli proxy status
 ```
 
-### 4. 切换节点
+### 4. 切换出站模式
+
+```bash
+clash-cli mode                  # 交互式选择
+clash-cli mode rule             # 规则模式
+clash-cli mode global           # 全局模式
+clash-cli mode direct           # 直连模式
+```
+
+不带参数时显示当前模式，通过数字菜单选择切换。
+
+### 5. 切换节点
 
 ```bash
 clash-cli switch
