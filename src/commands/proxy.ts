@@ -53,6 +53,7 @@ proxyCmd
       console.log(`✅ Proxy started with config: ${config.name}`);
       console.log(`   PID: ${pid}`);
       console.log(`   Config: ${configPath}`);
+      console.log(`   💡 Run "eval "$(clash-cli env proxy)"" to enable proxy in this terminal.`);
     } catch (err) {
       console.error(`❌ Failed to start proxy: ${err instanceof Error ? err.message : err}`);
       process.exit(1);
