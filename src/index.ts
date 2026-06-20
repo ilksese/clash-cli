@@ -5,6 +5,7 @@ import { configCmd } from './commands/config.js';
 import { envCmd } from './commands/env.js';
 import { proxyCmd } from './commands/proxy.js';
 import { runSwitch } from './commands/switch.js';
+import { testCmd } from './commands/test.js';
 
 const program = new Command();
 
@@ -26,6 +27,7 @@ program.hook('preAction', () => {
 program.addCommand(configCmd);
 program.addCommand(envCmd);
 program.addCommand(proxyCmd);
+program.addCommand(testCmd);
 
 // Standalone switch command
 program

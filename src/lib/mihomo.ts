@@ -201,3 +201,23 @@ async function detectRunningPort(): Promise<number> {
   // If nothing is running, use default
   return 9090;
 }
+
+export interface DelayResult {
+  delay: number;
+}
+
+export async function testProxyDelay(
+  proxyName: string,
+  url: string,
+  port?: number,
+): Promise<DelayResult | null> {
+  const apiPort = port ?? (await detectRunningPort());
+  const encodedUrl = encodeURIComponent(url);
+  const response = await fetch(
+    `http://127.0.0.1:${apiPort}/proxies/${encodeURIComponent(proxyName)}/delay?url=${encodedUrl}&timeout=5000`,
+  );
+  if (!response.ok) {
+    return null;
+  }
+  return response.json() as Promise<DelayResult>;
+}

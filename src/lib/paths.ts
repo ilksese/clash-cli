@@ -12,6 +12,7 @@ export const paths = {
   configsDir: path.join(CLASH_DIR, 'configs'),
   pidFile: path.join(CLASH_DIR, 'pid'),
   currentFile: path.join(CLASH_DIR, 'current.json'),
+  testDomainsFile: path.join(CLASH_DIR, 'test-domains.json'),
 };
 
 export function ensureDir(dir: string): void {

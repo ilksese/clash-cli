@@ -27,7 +27,8 @@ src/
     ├── config.ts         # config list | add <url> | delete <id> | use <name|id>
     ├── env.ts            # env init [--source github|jsdelivr]
     ├── proxy.ts          # proxy start [name|id] | stop | status
-    └── switch.ts         # fzf proxy node selector → mihomo API switch
+    ├── switch.ts         # fzf proxy node selector → mihomo API switch
+    └── test.ts           # test [add <domain>] — proxy delay test
 ```
 
 ## Conventions
