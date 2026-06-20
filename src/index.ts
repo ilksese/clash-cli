@@ -2,6 +2,7 @@
 import { Command } from 'commander';
 import { checkMihomo } from './lib/mihomo.js';
 import { configCmd } from './commands/config.js';
+import { envCmd } from './commands/env.js';
 import { proxyCmd } from './commands/proxy.js';
 import { runSwitch } from './commands/switch.js';
 
@@ -23,6 +24,7 @@ program.hook('preAction', () => {
 
 // Register sub-commands
 program.addCommand(configCmd);
+program.addCommand(envCmd);
 program.addCommand(proxyCmd);
 
 // Standalone switch command

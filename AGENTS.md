@@ -25,7 +25,8 @@ src/
 │   └── mihomo.ts         # check/start/stop mihomo process, REST API helpers
 └── commands/
     ├── config.ts         # config list | add <url> | delete <id> | use <name|id>
-    ├── proxy.ts          # proxy start [name|id] | stop
+    ├── env.ts            # env init [--source github|jsdelivr]
+    ├── proxy.ts          # proxy start [name|id] | stop | status
     └── switch.ts         # fzf proxy node selector → mihomo API switch
 ```
 

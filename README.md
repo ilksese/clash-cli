@@ -51,7 +51,19 @@ clash-cli config use <name|id>
 clash-cli config delete <id>
 ```
 
-### 2. 代理控制
+### 2. 环境初始化
+
+下载 GeoIP/GeoSite 数据库文件：
+
+```bash
+clash-cli env init                          # 从 GitHub 下载（默认）
+clash-cli env init --source=jsdelivr        # 从 jsDelivr CDN 下载
+clash-cli env init --source=github          # 显式指定 GitHub
+```
+
+文件已存在时自动跳过。
+
+### 3. 代理控制
 
 **启动代理：**
 ```bash
@@ -64,7 +76,12 @@ clash-cli proxy start [name|id]
 clash-cli proxy stop
 ```
 
-### 3. 切换节点
+**查看代理状态：**
+```bash
+clash-cli proxy status
+```
+
+### 4. 切换节点
 
 ```bash
 clash-cli switch
