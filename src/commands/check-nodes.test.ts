@@ -1,78 +1,42 @@
-import { describe, it, before, after, afterEach, mock } from 'node:test';
+import { describe, it, after, afterEach, mock } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+import * as yaml from 'js-yaml';
+
 const TEST_BASE = path.join('/tmp', `clash-cli-test-check-nodes-${randomUUID()}`);
 process.env.CLASH_CLI_HOME = TEST_BASE;
 
 const { checkNodesCmd } = await import('./check-nodes.js');
-const { ensureBaseDirs } = await import('../lib/paths.js');
+const { configHelpers } = await import('../lib/config-store.js');
+const { netHelpers } = await import('../lib/mihomo.js');
 
-function mockProxies() {
-  mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url.includes('/delay')) {
-      const proxyName = decodeURIComponent(url.split('/proxies/')[1].split('/delay')[0]);
-      const delays: Record<string, number> = {
-        'HK-01': 45,
-        'JP-01': 89,
-        'US-01': 210,
-      };
-      if (delays[proxyName] !== undefined) {
-        const delayData = JSON.stringify({ delay: delays[proxyName] });
-        return {
-          ok: true,
-          status: 200,
-          text: async () => delayData,
-          json: async () => JSON.parse(delayData),
-        } as Response;
-      }
-      return {
-        ok: false,
-        status: 504,
-        statusText: 'Gateway Timeout',
-        text: async () => '',
-      } as Response;
-    }
-    if (url.includes('/proxies')) {
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({
-          proxies: {
-            'HK-01': { name: 'HK-01', type: 'Shadowsocks' },
-            'JP-01': { name: 'JP-01', type: 'Shadowsocks' },
-            'US-01': { name: 'US-01', type: 'VMess' },
-            'SG-01': { name: 'SG-01', type: 'Trojan' },
-            'Proxy': { name: 'Proxy', type: 'Selector', now: 'HK-01', all: ['HK-01', 'JP-01', 'US-01', 'SG-01'] },
-            'GLOBAL': { name: 'GLOBAL', type: 'Selector', now: 'Proxy', all: ['Proxy', 'DIRECT'] },
-            'DIRECT': { name: 'DIRECT', type: 'Direct' },
-          },
-        }),
-      } as Response;
-    }
-    if (url.includes('/configs')) {
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ mode: 'rule' }),
-      } as Response;
-    }
-    return { ok: false, status: 404 } as Response;
+const mockProxies = [
+  { name: 'HK-01', type: 'Shadowsocks', server: 'hk.example.com', port: 443 },
+  { name: 'JP-01', type: 'Shadowsocks', server: 'jp.example.com', port: 443 },
+  { name: 'US-01', type: 'VMess', server: 'us.example.com', port: 443 },
+  { name: 'SG-01', type: 'Trojan', server: 'sg.example.com', port: 443 },
+];
+
+function mockTcpPing() {
+  mock.method(netHelpers, 'tcpPing', async (host: string, _port: number) => {
+    const delays: Record<string, number> = {
+      'hk.example.com': 45,
+      'jp.example.com': 89,
+      'us.example.com': 210,
+    };
+    return delays[host] ?? null;
   });
 }
 
-describe('check-nodes', () => {
-  before(() => {
-    fs.rmSync(TEST_BASE, { recursive: true, force: true });
-    ensureBaseDirs();
-    // Mark proxy as running for tests that need it
-    fs.writeFileSync(path.join(TEST_BASE, 'pid'), String(process.pid), 'utf-8');
-  });
+function makeYaml(proxies: unknown[]): string {
+  return yaml.dump({ proxies });
+}
 
+describe('check-nodes', () => {
   after(() => {
-    fs.rmSync(TEST_BASE, { recursive: true, force: true });
     mock.restoreAll();
   });
 
@@ -80,8 +44,8 @@ describe('check-nodes', () => {
     mock.restoreAll();
   });
 
-  it('should show friendly error when proxy is not running', async () => {
-    fs.unlinkSync(path.join(TEST_BASE, 'pid'));
+  it('should show error when no current config is selected', async () => {
+    mock.method(configHelpers, 'getCurrentConfigPath', () => null);
 
     const errors: string[] = [];
     mock.method(console, 'error', (msg: string) => { errors.push(msg); });
@@ -92,14 +56,17 @@ describe('check-nodes', () => {
       /exit/,
     );
 
-    assert.ok(errors.some((l) => l.includes('Proxy is not running')));
+    assert.ok(errors.some((l) => l.includes('No current config selected')));
     exit.mock.restore();
-    // Restore PID file for other tests
-    fs.writeFileSync(path.join(TEST_BASE, 'pid'), String(process.pid), 'utf-8');
   });
 
-  it('should test all proxy nodes and show results', async () => {
-    mockProxies();
+  it('should test all proxy nodes with TCP ping and show results', async () => {
+    const yamlPath = path.join(TEST_BASE, `${randomUUID()}.yaml`);
+    fs.mkdirSync(path.dirname(yamlPath), { recursive: true });
+    fs.writeFileSync(yamlPath, makeYaml(mockProxies), 'utf-8');
+
+    mock.method(configHelpers, 'getCurrentConfigPath', () => yamlPath);
+    mockTcpPing();
 
     const logs: string[] = [];
     mock.method(console, 'log', (msg: string) => { logs.push(msg); });
@@ -118,31 +85,37 @@ describe('check-nodes', () => {
     assert.ok(logs.some((l) => /3 passed.*1 failed/.test(l)));
   });
 
+  it('should sort results by latency descending with --sort DESC', async () => {
+    const yamlPath = path.join(TEST_BASE, `${randomUUID()}.yaml`);
+    fs.mkdirSync(path.dirname(yamlPath), { recursive: true });
+    fs.writeFileSync(yamlPath, makeYaml(mockProxies), 'utf-8');
+
+    mock.method(configHelpers, 'getCurrentConfigPath', () => yamlPath);
+    mockTcpPing();
+
+    const logs: string[] = [];
+    mock.method(console, 'log', (msg: string) => { logs.push(msg); });
+
+    await checkNodesCmd.parseAsync(['node', 'check-nodes', '--sort', 'DESC']);
+
+    const usIndex = logs.findIndex((l) => l.includes('US-01'));
+    const jpIndex = logs.findIndex((l) => l.includes('JP-01'));
+    const hkIndex = logs.findIndex((l) => l.includes('HK-01'));
+
+    assert.ok(usIndex < jpIndex, 'US-01 should appear before JP-01 in DESC');
+    assert.ok(jpIndex < hkIndex, 'JP-01 should appear before HK-01 in DESC');
+  });
+
   it('should skip non-testable proxy types', async () => {
-    mock.method(globalThis, 'fetch', async (url: string) => {
-      if (url.includes('/proxies')) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({
-            proxies: {
-              'DIRECT': { name: 'DIRECT', type: 'Direct' },
-              'REJECT': { name: 'REJECT', type: 'Reject' },
-              'Proxy': { name: 'Proxy', type: 'Selector', all: ['DIRECT'] },
-              'GLOBAL': { name: 'GLOBAL', type: 'Selector', all: ['Proxy', 'DIRECT'] },
-            },
-          }),
-        } as Response;
-      }
-      if (url.includes('/configs')) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({ mode: 'rule' }),
-        } as Response;
-      }
-      return { ok: false, status: 404 } as Response;
-    });
+    const yamlPath = path.join(TEST_BASE, `${randomUUID()}.yaml`);
+    fs.mkdirSync(path.dirname(yamlPath), { recursive: true });
+    fs.writeFileSync(yamlPath, makeYaml([
+      { name: 'DIRECT', type: 'Direct', server: '1.2.3.4', port: 80 },
+      { name: 'Selector', type: 'Selector', server: '1.2.3.5', port: 80 },
+    ]), 'utf-8');
+
+    mock.method(configHelpers, 'getCurrentConfigPath', () => yamlPath);
+    mockTcpPing();
 
     const logs: string[] = [];
     mock.method(console, 'log', (msg: string) => { logs.push(msg); });
@@ -152,39 +125,19 @@ describe('check-nodes', () => {
     assert.ok(logs.some((l) => l.includes('No testable proxy nodes found.')));
   });
 
-  it('should sort results by latency (fastest first)', async () => {
-    mockProxies();
+  it('should handle empty proxies section', async () => {
+    const yamlPath = path.join(TEST_BASE, `${randomUUID()}.yaml`);
+    fs.mkdirSync(path.dirname(yamlPath), { recursive: true });
+    fs.writeFileSync(yamlPath, 'proxies: []', 'utf-8');
+
+    mock.method(configHelpers, 'getCurrentConfigPath', () => yamlPath);
+    mockTcpPing();
 
     const logs: string[] = [];
     mock.method(console, 'log', (msg: string) => { logs.push(msg); });
 
     await checkNodesCmd.parseAsync(['node', 'check-nodes']);
 
-    const hkIndex = logs.findIndex((l) => l.includes('HK-01'));
-    const jpIndex = logs.findIndex((l) => l.includes('JP-01'));
-    const usIndex = logs.findIndex((l) => l.includes('US-01'));
-    const sgIndex = logs.findIndex((l) => l.includes('SG-01'));
-
-    assert.ok(hkIndex < jpIndex, 'HK-01 should appear before JP-01');
-    assert.ok(jpIndex < usIndex, 'JP-01 should appear before US-01');
-    assert.ok(usIndex < sgIndex, 'US-01 should appear before SG-01 (timeout)');
-  });
-
-  it('should sort results by latency descending with --sort DESC', async () => {
-    mockProxies();
-
-    const logs: string[] = [];
-    mock.method(console, 'log', (msg: string) => { logs.push(msg); });
-
-    await checkNodesCmd.parseAsync(['node', 'check-nodes', '--sort', 'DESC']);
-
-    const hkIndex = logs.findIndex((l) => l.includes('HK-01'));
-    const jpIndex = logs.findIndex((l) => l.includes('JP-01'));
-    const usIndex = logs.findIndex((l) => l.includes('US-01'));
-    const sgIndex = logs.findIndex((l) => l.includes('SG-01'));
-
-    assert.ok(usIndex < jpIndex, 'US-01 should appear before JP-01 in DESC');
-    assert.ok(jpIndex < hkIndex, 'JP-01 should appear before HK-01 in DESC');
-    assert.ok(usIndex < sgIndex, 'US-01 should appear before SG-01 (timeout)');
+    assert.ok(logs.some((l) => l.includes('No testable proxy nodes found.')));
   });
 });

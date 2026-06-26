@@ -206,3 +206,13 @@ export function clearCurrentConfig(): void {
 export function getConfigFilePath(fileName: string): string {
   return path.join(paths.configsDir, fileName);
 }
+
+export const configHelpers = {
+  getCurrentConfigPath(): string | null {
+    const current = getCurrentConfig();
+    if (!current) return null;
+    const config = getConfig(current.configId);
+    if (!config) return null;
+    return getConfigFilePath(config.fileName);
+  },
+};

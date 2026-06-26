@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
+import { connect } from 'node:net';
 import * as yaml from 'js-yaml';
 import { paths, ensureBaseDirs } from './paths.js';
 
@@ -312,3 +313,25 @@ export async function setMode(mode: string, port?: number): Promise<void> {
   const apiPort = port ?? (await detectRunningPort());
   await apiCall<ModeConfig>('PUT', '/configs', apiPort, { mode });
 }
+
+export const netHelpers = {
+  tcpPing(host: string, port: number, timeout = 5000): Promise<number | null> {
+    return new Promise((resolve) => {
+      const start = Date.now();
+      const socket = connect(port, host, () => {
+        const latency = Date.now() - start;
+        socket.destroy();
+        resolve(latency);
+      });
+      socket.setTimeout(timeout);
+      socket.on('timeout', () => {
+        socket.destroy();
+        resolve(null);
+      });
+      socket.on('error', () => {
+        socket.destroy();
+        resolve(null);
+      });
+    });
+  },
+};

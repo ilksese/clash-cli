@@ -3,6 +3,7 @@ import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
 import { execSync, spawn } from "node:child_process";
+import { connect } from "node:net";
 import * as yaml from "js-yaml";
 import os from "node:os";
 import readline from "node:readline";
@@ -205,89 +206,25 @@ async function getMode(port) {
 async function setMode(mode, port) {
 	await apiCall("PUT", "/configs", port ?? await detectRunningPort(), { mode });
 }
-//#endregion
-//#region src/commands/check-nodes.ts
-const TEST_URL = "https://www.google.com";
-const CONCURRENCY = 5;
-const SKIP_TYPES = new Set([
-	"Direct",
-	"Reject",
-	"Pass",
-	"Compatible",
-	"GLOBAL",
-	"Selector",
-	"URLTest",
-	"Fallback",
-	"LoadBalance",
-	"Relay"
-]);
-function isTestable(type) {
-	return !SKIP_TYPES.has(type);
-}
-async function testBatch(nodes) {
-	return await Promise.all(nodes.map(async (node) => {
-		try {
-			const result = await testProxyDelay(node.name, TEST_URL);
-			return {
-				name: node.name,
-				type: node.type,
-				delay: result?.delay ?? null
-			};
-		} catch {
-			return {
-				name: node.name,
-				type: node.type,
-				delay: null
-			};
-		}
-	}));
-}
-const checkNodesCmd = new Command("check-nodes").description("Test latency of all proxy nodes in the current config").option("--sort <direction>", "Sort by latency: ASC (ascending, default) or DESC (descending)", "ASC").action(async (options) => {
-	if (!isRunning()) {
-		console.error("❌ Proxy is not running. Start it with \"clash-cli proxy start\".");
-		process.exit(1);
-	}
-	try {
-		const data = await getProxies();
-		const mode = await getMode();
-		const nodes = Object.entries(data.proxies).filter(([, info]) => isTestable(info.type)).map(([name, info]) => ({
-			name,
-			type: info.type
-		}));
-		if (nodes.length === 0) {
-			console.log("No testable proxy nodes found.");
-			return;
-		}
-		console.log(`Testing ${nodes.length} nodes against ${TEST_URL} (mode: ${mode.mode})\n`);
-		const allResults = [];
-		for (let i = 0; i < nodes.length; i += CONCURRENCY) {
-			const results = await testBatch(nodes.slice(i, i + CONCURRENCY));
-			allResults.push(...results);
-		}
-		const sortOrder = options.sort?.toLowerCase() === "desc" ? -1 : 1;
-		allResults.sort((a, b) => {
-			if (a.delay === null && b.delay === null) return 0;
-			if (a.delay === null) return 1;
-			if (b.delay === null) return -1;
-			return (a.delay - b.delay) * sortOrder;
+const netHelpers = { tcpPing(host, port, timeout = 5e3) {
+	return new Promise((resolve) => {
+		const start = Date.now();
+		const socket = connect(port, host, () => {
+			const latency = Date.now() - start;
+			socket.destroy();
+			resolve(latency);
 		});
-		const nameWidth = Math.max(...allResults.map((r) => r.name.length));
-		console.log(`${"Proxy".padEnd(nameWidth + 2)}Type            Latency`);
-		console.log(`${"─".repeat(nameWidth + 2)}${"─".repeat(16)}${"─".repeat(10)}`);
-		let passed = 0;
-		let failed = 0;
-		for (const r of allResults) {
-			const latency = r.delay !== null ? `${r.delay} ms`.padStart(9) : "timeout".padStart(9);
-			console.log(`  ${r.name.padEnd(nameWidth + 2)}${r.type.padEnd(16)}${latency}`);
-			if (r.delay !== null) passed++;
-			else failed++;
-		}
-		console.log(`\n✅ ${passed} passed, ❌ ${failed} failed`);
-	} catch (err) {
-		console.error(`❌ Failed to check nodes: ${err instanceof Error ? err.message : err}`);
-		process.exit(1);
-	}
-});
+		socket.setTimeout(timeout);
+		socket.on("timeout", () => {
+			socket.destroy();
+			resolve(null);
+		});
+		socket.on("error", () => {
+			socket.destroy();
+			resolve(null);
+		});
+	});
+} };
 //#endregion
 //#region src/lib/config-store.ts
 function readConfigs() {
@@ -414,6 +351,91 @@ function clearCurrentConfig() {
 function getConfigFilePath(fileName) {
 	return path.join(paths.configsDir, fileName);
 }
+const configHelpers = { getCurrentConfigPath() {
+	const current = getCurrentConfig();
+	if (!current) return null;
+	const config = getConfig(current.configId);
+	if (!config) return null;
+	return getConfigFilePath(config.fileName);
+} };
+//#endregion
+//#region src/commands/check-nodes.ts
+const CONCURRENCY = 5;
+const SKIP_TYPES = new Set([
+	"Direct",
+	"Reject",
+	"Pass",
+	"Compatible",
+	"GLOBAL",
+	"Selector",
+	"URLTest",
+	"Fallback",
+	"LoadBalance",
+	"Relay"
+]);
+function isTestable(type) {
+	return !SKIP_TYPES.has(type);
+}
+const checkNodesCmd = new Command("check-nodes").description("Test TCP latency of all proxy nodes from the current config").option("--sort <direction>", "Sort by latency: ASC (ascending, default) or DESC (descending)", "ASC").action(async (options) => {
+	const configPath = configHelpers.getCurrentConfigPath();
+	if (!configPath) {
+		console.error("❌ No current config selected. Use \"clash-cli config use <name>\" first.");
+		process.exit(1);
+	}
+	if (!fs.existsSync(configPath)) {
+		console.error(`❌ Config file not found: ${configPath}`);
+		process.exit(1);
+	}
+	try {
+		const raw = fs.readFileSync(configPath, "utf-8");
+		const proxiesRaw = yaml.load(raw)?.proxies;
+		if (!Array.isArray(proxiesRaw)) {
+			console.error("❌ No proxies found in config.");
+			process.exit(1);
+		}
+		const proxies = proxiesRaw.filter((p) => p != null && typeof p === "object" && typeof p.name === "string" && typeof p.type === "string" && typeof p.server === "string" && typeof p.port === "number" && isTestable(p.type));
+		if (proxies.length === 0) {
+			console.log("No testable proxy nodes found.");
+			return;
+		}
+		console.log(`Testing ${proxies.length} nodes via TCP ping\n`);
+		const allResults = [];
+		for (let i = 0; i < proxies.length; i += CONCURRENCY) {
+			const batch = proxies.slice(i, i + CONCURRENCY);
+			const results = await Promise.all(batch.map(async (proxy) => {
+				const delay = await netHelpers.tcpPing(proxy.server, proxy.port);
+				return {
+					name: proxy.name,
+					type: proxy.type,
+					delay
+				};
+			}));
+			allResults.push(...results);
+		}
+		const sortOrder = options.sort?.toLowerCase() === "desc" ? -1 : 1;
+		allResults.sort((a, b) => {
+			if (a.delay === null && b.delay === null) return 0;
+			if (a.delay === null) return 1;
+			if (b.delay === null) return -1;
+			return (a.delay - b.delay) * sortOrder;
+		});
+		const nameWidth = Math.max(...allResults.map((r) => r.name.length));
+		console.log(`${"Proxy".padEnd(nameWidth + 2)}Type            Latency`);
+		console.log(`${"─".repeat(nameWidth + 2)}${"─".repeat(16)}${"─".repeat(10)}`);
+		let passed = 0;
+		let failed = 0;
+		for (const r of allResults) {
+			const latency = r.delay !== null ? `${r.delay} ms`.padStart(9) : "timeout".padStart(9);
+			console.log(`  ${r.name.padEnd(nameWidth + 2)}${r.type.padEnd(16)}${latency}`);
+			if (r.delay !== null) passed++;
+			else failed++;
+		}
+		console.log(`\n✅ ${passed} passed, ❌ ${failed} failed`);
+	} catch (err) {
+		console.error(`❌ Failed to check nodes: ${err instanceof Error ? err.message : err}`);
+		process.exit(1);
+	}
+});
 //#endregion
 //#region src/commands/config.ts
 const configCmd = new Command("config").description("Manage clash subscription configs");
