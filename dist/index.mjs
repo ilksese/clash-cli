@@ -373,6 +373,212 @@ configCmd.command("use <nameOrId>").description("Switch to a config by name or I
 	}
 });
 //#endregion
+//#region src/commands/doctor.ts
+function checkMihomoPath() {
+	if (checkMihomo()) return {
+		status: "pass",
+		message: `found — ${execSync("command -v mihomo", { encoding: "utf-8" }).trim()}`
+	};
+	return {
+		status: "fail",
+		message: "not found in PATH"
+	};
+}
+function checkConfigDir() {
+	if (fs.existsSync(paths.base)) return {
+		status: "pass",
+		message: paths.base
+	};
+	return {
+		status: "fail",
+		message: `${paths.base} does not exist`,
+		tip: "Run \"clash-cli config add <url>\" or \"clash-cli env init\" to create it."
+	};
+}
+function checkGeoIp() {
+	const required = ["geoip.metadb", "geosite.dat"];
+	const missing = required.filter((f) => !fs.existsSync(`${paths.configsDir}/${f}`));
+	if (missing.length === 0) return {
+		status: "pass",
+		message: "all files present"
+	};
+	const msg = `missing: ${missing.join(", ")}`;
+	return {
+		status: missing.length === required.length ? "fail" : "warn",
+		message: msg,
+		tip: "Run \"clash-cli env init\" to download missing files."
+	};
+}
+function checkConfigs() {
+	if (!fs.existsSync(paths.configsFile)) return {
+		status: "fail",
+		message: "configs.json not found",
+		tip: "Add a config with \"clash-cli config add <url>\"."
+	};
+	try {
+		const raw = fs.readFileSync(paths.configsFile, "utf-8");
+		JSON.parse(raw);
+	} catch {
+		return {
+			status: "fail",
+			message: "configs.json is corrupted",
+			tip: "Check ~/.config/ryucode/clash-cli/configs.json"
+		};
+	}
+	const configs = listConfigs();
+	if (configs.length === 0) return {
+		status: "warn",
+		message: "no configs stored",
+		tip: "Add a config with \"clash-cli config add <url>\"."
+	};
+	return {
+		status: "pass",
+		message: `${configs.length} config${configs.length > 1 ? "s" : ""} stored`
+	};
+}
+function checkCurrentConfig() {
+	const current = getCurrentConfig();
+	if (!current) return {
+		status: "warn",
+		message: "no current config selected",
+		tip: "Run \"clash-cli config use <name>\" to select one."
+	};
+	const config = getConfig(current.configId);
+	if (!config) return {
+		status: "fail",
+		message: `"${current.configName}" (ID: ${current.configId}) — not found in config index`,
+		tip: "The config was deleted. Run \"clash-cli config list\" to see available configs."
+	};
+	const configPath = getConfigFilePath(config.fileName);
+	if (!fs.existsSync(configPath)) return {
+		status: "fail",
+		message: `"${config.name}" — file not found: ${configPath}`,
+		tip: "The config file may have been deleted. Try re-adding it with \"clash-cli config add <url>\"."
+	};
+	try {
+		const content = fs.readFileSync(configPath, "utf-8");
+		const parsed = yaml.load(content);
+		if (parsed === null || typeof parsed !== "object") return {
+			status: "fail",
+			message: `"${config.name}" — invalid YAML`,
+			tip: "The config file may be corrupted. Re-add it with \"clash-cli config add <url>\"."
+		};
+	} catch {
+		return {
+			status: "fail",
+			message: `"${config.name}" — failed to parse YAML`,
+			tip: "The config file may be corrupted. Re-add it with \"clash-cli config add <url>\"."
+		};
+	}
+	return {
+		status: "pass",
+		message: `"${config.name}" — ${configPath}`
+	};
+}
+function checkProxy() {
+	if (isRunning()) return {
+		status: "pass",
+		message: `running (PID: ${getPid()})`
+	};
+	return {
+		status: "pass",
+		message: "not running"
+	};
+}
+function checkFzf() {
+	try {
+		return {
+			status: "pass",
+			message: `found — ${execSync("command -v fzf", { encoding: "utf-8" }).trim()}`
+		};
+	} catch {
+		return {
+			status: "warn",
+			message: "not found",
+			tip: "Install fzf for the \"clash-cli switch\" command (https://github.com/junegunn/fzf)."
+		};
+	}
+}
+async function checkApi() {
+	if (!isRunning()) return {
+		status: "pass",
+		message: "skipped (proxy not running)"
+	};
+	try {
+		const res = await fetch("http://127.0.0.1:9090/version", {
+			method: "GET",
+			signal: AbortSignal.timeout(3e3)
+		});
+		if (res.ok) return {
+			status: "pass",
+			message: "reachable on port 9090"
+		};
+		return {
+			status: "fail",
+			message: `API returned HTTP ${res.status}`
+		};
+	} catch {
+		return {
+			status: "fail",
+			message: "unreachable on port 9090",
+			tip: "The proxy PID exists but the API is not responding. Try \"clash-cli proxy stop\" then \"clash-cli proxy start\"."
+		};
+	}
+}
+const doctorCmd = new Command("doctor").description("Diagnose and check the clash-cli environment").action(async () => {
+	const checks = [
+		{
+			name: "mihomo",
+			run: async () => checkMihomoPath()
+		},
+		{
+			name: "Config directory",
+			run: async () => checkConfigDir()
+		},
+		{
+			name: "GeoIP database",
+			run: async () => checkGeoIp()
+		},
+		{
+			name: "Configs",
+			run: async () => checkConfigs()
+		},
+		{
+			name: "Current config",
+			run: async () => checkCurrentConfig()
+		},
+		{
+			name: "Proxy process",
+			run: async () => checkProxy()
+		},
+		{
+			name: "fzf",
+			run: async () => checkFzf()
+		},
+		{
+			name: "API",
+			run: async () => checkApi()
+		}
+	];
+	const nameWidth = Math.max(...checks.map((c) => c.name.length));
+	console.log(`\n[环境检查] clash-cli Doctor`);
+	console.log(`${"═".repeat(36)}\n`);
+	let passed = 0;
+	let failed = 0;
+	let warned = 0;
+	for (const check of checks) {
+		const result = await check.run();
+		const icon = result.status === "pass" ? "✅" : result.status === "warn" ? "⚠️" : "❌";
+		const label = `${check.name}:`.padEnd(nameWidth + 2);
+		console.log(`  ${icon}  ${label}${result.message}`);
+		if (result.tip) console.log(`       💡 ${result.tip}`);
+		if (result.status === "pass") passed++;
+		else if (result.status === "fail") failed++;
+		else warned++;
+	}
+	console.log(`\n  ${passed} passed, ${failed} failed, ${warned} warnings\n`);
+});
+//#endregion
 //#region src/commands/env.ts
 const FILES = [{
 	name: "geoip.metadb",
@@ -723,7 +929,8 @@ async function runTest() {
 //#region src/index.ts
 const program = new Command();
 program.name("clash-cli").description("Manage clash subscriptions and mihomo proxy").version("1.0.0");
-program.hook("preAction", () => {
+program.hook("preAction", (_thisCommand, actionCommand) => {
+	if (actionCommand.name() === "doctor") return;
 	if (!checkMihomo()) {
 		console.error("❌ mihomo is not installed or not found in PATH.");
 		console.error("   Please install mihomo first: https://github.com/MetaCubeX/mihomo");
@@ -731,6 +938,7 @@ program.hook("preAction", () => {
 	}
 });
 program.addCommand(configCmd);
+program.addCommand(doctorCmd);
 program.addCommand(envCmd);
 program.addCommand(modeCmd);
 program.addCommand(proxyCmd);

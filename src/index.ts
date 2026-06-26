@@ -2,6 +2,7 @@
 import { Command } from 'commander';
 import { checkMihomo } from './lib/mihomo.js';
 import { configCmd } from './commands/config.js';
+import { doctorCmd } from './commands/doctor.js';
 import { envCmd } from './commands/env.js';
 import { modeCmd } from './commands/mode.js';
 import { proxyCmd } from './commands/proxy.js';
@@ -15,8 +16,9 @@ program
   .description('Manage clash subscriptions and mihomo proxy')
   .version('1.0.0');
 
-// Pre-action hook: verify mihomo is installed
-program.hook('preAction', () => {
+// Pre-action hook: verify mihomo is installed (skip for 'doctor')
+program.hook('preAction', (_thisCommand, actionCommand) => {
+  if (actionCommand.name() === 'doctor') return;
   if (!checkMihomo()) {
     console.error('❌ mihomo is not installed or not found in PATH.');
     console.error('   Please install mihomo first: https://github.com/MetaCubeX/mihomo');
@@ -26,6 +28,7 @@ program.hook('preAction', () => {
 
 // Register sub-commands
 program.addCommand(configCmd);
+program.addCommand(doctorCmd);
 program.addCommand(envCmd);
 program.addCommand(modeCmd);
 program.addCommand(proxyCmd);
