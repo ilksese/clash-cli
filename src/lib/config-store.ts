@@ -9,6 +9,7 @@ export interface ClashConfig {
   url: string;
   fileName: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 interface CurrentConfig {
@@ -102,6 +103,37 @@ export async function addConfig(url: string): Promise<ClashConfig> {
   writeConfigs(configs);
 
   return entry;
+}
+
+export async function updateConfig(idOrName: number | string): Promise<ClashConfig> {
+  ensureBaseDirs();
+
+  const config = getConfig(idOrName);
+  if (!config) {
+    throw new Error(`Config "${idOrName}" not found.`);
+  }
+
+  const response = await fetch(config.url, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) {
+    throw new Error(`Failed to download config: HTTP ${response.status} ${response.statusText}`);
+  }
+
+  const content = await response.text();
+  if (!isYamlValid(content)) {
+    throw new Error('Downloaded content is not valid YAML');
+  }
+
+  const destPath = path.join(paths.configsDir, config.fileName);
+  fs.writeFileSync(destPath, content, 'utf-8');
+
+  const configs = readConfigs();
+  const idx = configs.findIndex((c) => c.id === config.id);
+  if (idx !== -1) {
+    configs[idx].updatedAt = new Date().toISOString();
+    writeConfigs(configs);
+  }
+
+  return { ...configs[idx] };
 }
 
 export function deleteConfig(id: number): ClashConfig | null {

@@ -2,8 +2,10 @@ import { Command } from 'commander';
 import {
   listConfigs,
   addConfig,
+  updateConfig,
   deleteConfig,
   getConfig,
+  getCurrentConfig,
   setCurrentConfig,
   getConfigFilePath,
 } from '../lib/config-store.js';
@@ -94,6 +96,79 @@ configCmd
         console.log(`🔄 Restarted proxy with new config (PID: ${pid})`);
       } catch (err) {
         console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+  });
+
+configCmd
+  .command('update [nameOrId]')
+  .description('Update config(s) — re-download from subscription URL')
+  .action(async (nameOrId?: string) => {
+    if (nameOrId) {
+      const numId = parseInt(nameOrId, 10);
+      const idOrName = isNaN(numId) ? nameOrId : numId;
+      try {
+        const config = await updateConfig(idOrName);
+        console.log(`✅ Updated config: ${config.name} (ID: ${config.id})`);
+        const current = getCurrentConfig();
+        if (current && current.configId === config.id && isRunning()) {
+          const configPath = getConfigFilePath(config.fileName);
+          stopMihomo();
+          try {
+            const pid = await startMihomo(configPath);
+            console.log(`🔄 Restarted proxy with updated config (PID: ${pid})`);
+          } catch (err) {
+            console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+          }
+        }
+      } catch (err) {
+        console.error(`❌ Failed to update config: ${err instanceof Error ? err.message : err}`);
+        process.exit(1);
+      }
+      return;
+    }
+
+    const configs = listConfigs();
+    if (configs.length === 0) {
+      console.log('No configs to update. Use "clash-cli config add <url>" first.');
+      return;
+    }
+
+    console.log('Updating all configs...\n');
+    let updated = 0;
+    let failed = 0;
+    let currentUpdated = false;
+
+    for (const c of configs) {
+      process.stdout.write(`  ${c.name} (ID: ${c.id}) ... `);
+      try {
+        await updateConfig(c.id);
+        console.log('✅');
+        updated++;
+        const current = getCurrentConfig();
+        if (current && current.configId === c.id) {
+          currentUpdated = true;
+        }
+      } catch (err) {
+        console.log(`❌ ${err instanceof Error ? err.message : err}`);
+        failed++;
+      }
+    }
+
+    console.log(`\nDone: ${updated} updated, ${failed} failed`);
+
+    if (currentUpdated && isRunning()) {
+      const current = getCurrentConfig()!;
+      const config = getConfig(current.configId);
+      if (config) {
+        const configPath = getConfigFilePath(config.fileName);
+        stopMihomo();
+        try {
+          const pid = await startMihomo(configPath);
+          console.log(`🔄 Restarted proxy with updated config (PID: ${pid})`);
+        } catch (err) {
+          console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+        }
       }
     }
   });

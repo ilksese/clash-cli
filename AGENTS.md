@@ -40,6 +40,7 @@ src/
 - node built-in modules imported with `node:` prefix
 - `.js` extension in relative imports (Node16 ESM convention)
 - No `node:child_process` execSync mocking — non-configurable property; test positive paths only
+- **Every new feature must have test coverage** — command-level tests (`*.test.ts` in commands/) for CLI interaction, unit tests for lib functions. No feature is complete without passing tests.
 
 ## Notes
 - `.gitignore` only has `**/node_modules/**` — `dist/` may need re-adding

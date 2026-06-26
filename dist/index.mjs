@@ -272,6 +272,24 @@ async function addConfig(url) {
 	writeConfigs(configs);
 	return entry;
 }
+async function updateConfig(idOrName) {
+	ensureBaseDirs();
+	const config = getConfig(idOrName);
+	if (!config) throw new Error(`Config "${idOrName}" not found.`);
+	const response = await fetch(config.url, { signal: AbortSignal.timeout(1e4) });
+	if (!response.ok) throw new Error(`Failed to download config: HTTP ${response.status} ${response.statusText}`);
+	const content = await response.text();
+	if (!isYamlValid(content)) throw new Error("Downloaded content is not valid YAML");
+	const destPath = path.join(paths.configsDir, config.fileName);
+	fs.writeFileSync(destPath, content, "utf-8");
+	const configs = readConfigs();
+	const idx = configs.findIndex((c) => c.id === config.id);
+	if (idx !== -1) {
+		configs[idx].updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+		writeConfigs(configs);
+	}
+	return { ...configs[idx] };
+}
 function deleteConfig(id) {
 	const configs = readConfigs();
 	const idx = configs.findIndex((c) => c.id === id);
@@ -369,6 +387,67 @@ configCmd.command("use <nameOrId>").description("Switch to a config by name or I
 			console.log(`🔄 Restarted proxy with new config (PID: ${pid})`);
 		} catch (err) {
 			console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+		}
+	}
+});
+configCmd.command("update [nameOrId]").description("Update config(s) — re-download from subscription URL").action(async (nameOrId) => {
+	if (nameOrId) {
+		const numId = parseInt(nameOrId, 10);
+		const idOrName = isNaN(numId) ? nameOrId : numId;
+		try {
+			const config = await updateConfig(idOrName);
+			console.log(`✅ Updated config: ${config.name} (ID: ${config.id})`);
+			const current = getCurrentConfig();
+			if (current && current.configId === config.id && isRunning()) {
+				const configPath = getConfigFilePath(config.fileName);
+				stopMihomo();
+				try {
+					const pid = await startMihomo(configPath);
+					console.log(`🔄 Restarted proxy with updated config (PID: ${pid})`);
+				} catch (err) {
+					console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+				}
+			}
+		} catch (err) {
+			console.error(`❌ Failed to update config: ${err instanceof Error ? err.message : err}`);
+			process.exit(1);
+		}
+		return;
+	}
+	const configs = listConfigs();
+	if (configs.length === 0) {
+		console.log("No configs to update. Use \"clash-cli config add <url>\" first.");
+		return;
+	}
+	console.log("Updating all configs...\n");
+	let updated = 0;
+	let failed = 0;
+	let currentUpdated = false;
+	for (const c of configs) {
+		process.stdout.write(`  ${c.name} (ID: ${c.id}) ... `);
+		try {
+			await updateConfig(c.id);
+			console.log("✅");
+			updated++;
+			const current = getCurrentConfig();
+			if (current && current.configId === c.id) currentUpdated = true;
+		} catch (err) {
+			console.log(`❌ ${err instanceof Error ? err.message : err}`);
+			failed++;
+		}
+	}
+	console.log(`\nDone: ${updated} updated, ${failed} failed`);
+	if (currentUpdated && isRunning()) {
+		const config = getConfig(getCurrentConfig().configId);
+		if (config) {
+			const configPath = getConfigFilePath(config.fileName);
+			stopMihomo();
+			try {
+				const pid = await startMihomo(configPath);
+				console.log(`🔄 Restarted proxy with updated config (PID: ${pid})`);
+			} catch (err) {
+				console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+			}
 		}
 	}
 });

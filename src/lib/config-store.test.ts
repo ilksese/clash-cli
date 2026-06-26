@@ -10,6 +10,7 @@ process.env.CLASH_CLI_HOME = TEST_BASE;
 const {
   listConfigs,
   addConfig,
+  updateConfig,
   deleteConfig,
   getConfig,
   getCurrentConfig,
@@ -148,6 +149,80 @@ describe('config-store', () => {
         'https://sub.example.com/api/v1/clash?token=abc123',
       );
       assert.strictEqual(e.name, 'clash');
+    });
+  });
+
+  describe('updateConfig', () => {
+    it('should re-download and update file content', async () => {
+      mockFetchOk(VALID_YAML);
+      const entry = await addConfig('https://example.com/update-me.yaml');
+      const filePath = getConfigFilePath(entry.fileName);
+      const originalContent = fs.readFileSync(filePath, 'utf-8');
+
+      const NEW_YAML = `
+proxies:
+  - name: "updated-proxy"
+    type: ss
+    server: new.example.com
+    port: 8443
+`;
+      mockFetchOk(NEW_YAML);
+      const updated = await updateConfig(entry.id);
+
+      const newContent = fs.readFileSync(filePath, 'utf-8');
+      assert.notStrictEqual(newContent, originalContent);
+      assert.ok(newContent.includes('updated-proxy'));
+      assert.ok(newContent.includes('new.example.com'));
+      assert.strictEqual(typeof updated.updatedAt, 'string');
+    });
+
+    it('should set updatedAt timestamp on update', async () => {
+      mockFetchOk(VALID_YAML);
+      const entry = await addConfig('https://example.com/timestamp.yaml');
+
+      assert.strictEqual(entry.updatedAt, undefined);
+
+      mockFetchOk(VALID_YAML);
+      const updated = await updateConfig(entry.id);
+
+      assert.strictEqual(typeof updated.updatedAt, 'string');
+      assert.ok(updated.updatedAt!.length > 0);
+    });
+
+    it('should throw for non-existent ID', async () => {
+      await assert.rejects(
+        () => updateConfig(99999),
+        /not found/,
+      );
+    });
+
+    it('should throw for non-existent name', async () => {
+      await assert.rejects(
+        () => updateConfig('nonexistent-config'),
+        /not found/,
+      );
+    });
+
+    it('should throw on HTTP error', async () => {
+      mockFetchOk(VALID_YAML);
+      const entry = await addConfig('https://example.com/http-fail.yaml');
+
+      mockFetchFail(500);
+      await assert.rejects(
+        () => updateConfig(entry.id),
+        /HTTP 500/,
+      );
+    });
+
+    it('should throw on invalid YAML response', async () => {
+      mockFetchOk(VALID_YAML);
+      const entry = await addConfig('https://example.com/bad-yaml.yaml');
+
+      mockFetchOk('not: valid: yaml: {{');
+      await assert.rejects(
+        () => updateConfig(entry.id),
+        /not valid YAML/,
+      );
     });
   });
 
