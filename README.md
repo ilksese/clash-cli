@@ -105,6 +105,28 @@ clash-cli switch
 ```
 通过 fzf 交互式选择代理节点并切换。
 
+### 6. 节点延迟检测
+
+```bash
+clash-cli check-nodes
+```
+测试所有代理节点的延迟（并发 5 个），排除策略组和内置节点。
+
+### 7. 代理连通性测试
+
+```bash
+clash-cli test                        # 测试当前代理的连通性
+clash-cli test add example.com        # 添加自定义测试域名
+```
+对当前代理测试内置域名（google/github/apple）和自定义域名的延迟。
+
+### 8. 环境诊断
+
+```bash
+clash-cli doctor
+```
+一键检查 mihomo、配置目录、GeoIP 数据库、当前配置、代理进程、fzf 和 API 连通性。
+
 ## 数据目录
 
 配置存储在 `~/.config/ryucode/clash-cli/`，可通过 `CLASH_CLI_HOME` 环境变量覆盖。
