@@ -68,6 +68,37 @@ describe('mihomo', () => {
       stopMihomo();
       assert.strictEqual(fs.existsSync(paths.pidFile), false);
     });
+
+    it('should clean up stale PID file for non-mihomo process', async () => {
+      const currentPid = process.pid;
+      fs.writeFileSync(paths.pidFile, String(currentPid), 'utf-8');
+      const { stopMihomo } = await import('./mihomo.js');
+      const result = stopMihomo();
+      assert.strictEqual(result, false);
+      assert.strictEqual(fs.existsSync(paths.pidFile), false);
+    });
+  });
+
+  describe('startMihomo', () => {
+    it('should clean up child process when API polling fails', async () => {
+      const configPath = path.join(TEST_BASE, 'test-config.yaml');
+      fs.writeFileSync(configPath, 'port: 7890\nsocks-port: 7891\nexternal-controller: 127.0.0.1:9090\nmode: rule\nlog-level: silent\n', 'utf-8');
+
+      mock.method(globalThis, 'fetch', async () => {
+        throw new Error('Connection refused');
+      });
+
+      const { startMihomo } = await import('./mihomo.js');
+
+      await assert.rejects(
+        () => startMihomo(configPath, 500),
+        /mihomo API not ready/,
+      );
+
+      assert.strictEqual(fs.existsSync(paths.pidFile), false);
+
+      try { fs.unlinkSync(configPath); } catch { /* ok */ }
+    });
   });
 
   describe('getApiPort', () => {

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execSync, type ChildProcess } from 'node:child_process';
 import { connect } from 'node:net';
 import * as yaml from 'js-yaml';
 import { paths, ensureBaseDirs } from './paths.js';
@@ -28,28 +28,28 @@ export async function startMihomo(configPath: string, timeout = 2000): Promise<n
     );
   }
 
-  const stdoutChunks: Buffer[] = [];
-  const stderrChunks: Buffer[] = [];
+  // Redirect mihomo's stdout/stderr to a log file to prevent SIGPIPE when the CLI exits
+  const logFile = path.join(paths.base, 'mihomo.log');
+  const logFd = fs.openSync(logFile, 'w');
+
   const child = spawn('mihomo', ['-d', paths.configsDir, '-f', configPath], {
     detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', logFd, logFd],
   });
 
+  fs.closeSync(logFd);
   const pid = child.pid!;
-
-  child.stdout?.on('data', (chunk: Buffer) => {
-    stdoutChunks.push(chunk);
-  });
-  child.stderr?.on('data', (chunk: Buffer) => {
-    stderrChunks.push(chunk);
-  });
 
   // Phase 1: Quick process survival check
   const exited = new Promise<{ code: number | null; log: string }>((resolve) => {
     child.on('close', (code) => {
-      const log = Buffer.concat(stdoutChunks).toString('utf-8');
-      const errLog = Buffer.concat(stderrChunks).toString('utf-8');
-      resolve({ code, log: log + (errLog ? `\nstderr:\n${errLog}` : '') });
+      let mihomoLog = '';
+      try {
+        mihomoLog = fs.readFileSync(logFile, 'utf-8').trim();
+      } catch {
+        // Log file might not exist yet
+      }
+      resolve({ code, log: mihomoLog });
     });
   });
 
@@ -88,27 +88,53 @@ export async function startMihomo(configPath: string, timeout = 2000): Promise<n
   }
 
   if (!apiReady) {
-    const errLog = Buffer.concat(stderrChunks).toString('utf-8').trim();
-    const msg = errLog
-      ? `mihomo API not ready within ${pollTimeout}ms. stderr: ${errLog}`
+    cleanupChild(child);
+    let mihomoLog = '';
+    try {
+      mihomoLog = fs.readFileSync(logFile, 'utf-8').trim();
+    } catch {
+      // Log file might not exist yet
+    }
+    const msg = mihomoLog
+      ? `mihomo API not ready within ${pollTimeout}ms. log: ${mihomoLog}`
       : `mihomo API not ready within ${pollTimeout}ms on port ${apiPort}. Check config.`;
     throw new Error(msg);
   }
 
   // Process is running and API is ready – detach and record PID
   child.unref();
-  child.stdout?.removeAllListeners('data');
-  child.stderr?.removeAllListeners('data');
-  child.stdout?.destroy();
-  child.stderr?.destroy();
   fs.writeFileSync(paths.pidFile, String(pid), 'utf-8');
 
   return pid;
 }
 
+function isMihomoProcess(pid: number): boolean {
+  if (process.platform !== 'linux') {
+    return true;
+  }
+  try {
+    const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf-8');
+    const args = cmdline.split('\0');
+    return args.some((arg) => {
+      const name = arg.split('/').pop() || arg;
+      return name === 'mihomo';
+    });
+  } catch {
+    return false;
+  }
+}
+
 export function stopMihomo(): boolean {
   const pid = getPid();
   if (pid === null) {
+    return false;
+  }
+
+  // Verify PID belongs to mihomo
+  if (!isMihomoProcess(pid)) {
+    if (fs.existsSync(paths.pidFile)) {
+      fs.unlinkSync(paths.pidFile);
+    }
     return false;
   }
 
@@ -141,6 +167,27 @@ export function stopMihomo(): boolean {
   }
 
   return true;
+}
+
+function cleanupChild(child: ChildProcess): void {
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    return;
+  }
+  const start = Date.now();
+  while (Date.now() - start < 2000) {
+    try {
+      process.kill(child.pid!, 0);
+    } catch {
+      return;
+    }
+  }
+  try {
+    child.kill('SIGKILL');
+  } catch {
+    // Already dead
+  }
 }
 
 export function isRunning(): boolean {

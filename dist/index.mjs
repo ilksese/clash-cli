@@ -39,8 +39,8 @@ async function startMihomo(configPath, timeout = 2e3) {
 	stopMihomoIfRunning();
 	const missingGeo = ["geoip.metadb", "geosite.dat"].filter((f) => !fs.existsSync(path.join(paths.configsDir, f)));
 	if (missingGeo.length > 0) console.warn(`⚠️  Missing GeoIP files: ${missingGeo.join(", ")}. Run "clash-cli env init" if mihomo fails.`);
-	const stdoutChunks = [];
-	const stderrChunks = [];
+	const logFile = path.join(paths.base, "mihomo.log");
+	const logFd = fs.openSync(logFile, "w");
 	const child = spawn("mihomo", [
 		"-d",
 		paths.configsDir,
@@ -50,24 +50,21 @@ async function startMihomo(configPath, timeout = 2e3) {
 		detached: true,
 		stdio: [
 			"ignore",
-			"pipe",
-			"pipe"
+			logFd,
+			logFd
 		]
 	});
+	fs.closeSync(logFd);
 	const pid = child.pid;
-	child.stdout?.on("data", (chunk) => {
-		stdoutChunks.push(chunk);
-	});
-	child.stderr?.on("data", (chunk) => {
-		stderrChunks.push(chunk);
-	});
 	const exited = new Promise((resolve) => {
 		child.on("close", (code) => {
-			const log = Buffer.concat(stdoutChunks).toString("utf-8");
-			const errLog = Buffer.concat(stderrChunks).toString("utf-8");
+			let mihomoLog = "";
+			try {
+				mihomoLog = fs.readFileSync(logFile, "utf-8").trim();
+			} catch {}
 			resolve({
 				code,
-				log: log + (errLog ? `\nstderr:\n${errLog}` : "")
+				log: mihomoLog
 			});
 		});
 	});
@@ -94,21 +91,35 @@ async function startMihomo(configPath, timeout = 2e3) {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
 	if (!apiReady) {
-		const errLog = Buffer.concat(stderrChunks).toString("utf-8").trim();
-		const msg = errLog ? `mihomo API not ready within ${pollTimeout}ms. stderr: ${errLog}` : `mihomo API not ready within ${pollTimeout}ms on port ${apiPort}. Check config.`;
+		cleanupChild(child);
+		let mihomoLog = "";
+		try {
+			mihomoLog = fs.readFileSync(logFile, "utf-8").trim();
+		} catch {}
+		const msg = mihomoLog ? `mihomo API not ready within ${pollTimeout}ms. log: ${mihomoLog}` : `mihomo API not ready within ${pollTimeout}ms on port ${apiPort}. Check config.`;
 		throw new Error(msg);
 	}
 	child.unref();
-	child.stdout?.removeAllListeners("data");
-	child.stderr?.removeAllListeners("data");
-	child.stdout?.destroy();
-	child.stderr?.destroy();
 	fs.writeFileSync(paths.pidFile, String(pid), "utf-8");
 	return pid;
+}
+function isMihomoProcess(pid) {
+	if (process.platform !== "linux") return true;
+	try {
+		return fs.readFileSync(`/proc/${pid}/cmdline`, "utf-8").split("\0").some((arg) => {
+			return (arg.split("/").pop() || arg) === "mihomo";
+		});
+	} catch {
+		return false;
+	}
 }
 function stopMihomo() {
 	const pid = getPid();
 	if (pid === null) return false;
+	if (!isMihomoProcess(pid)) {
+		if (fs.existsSync(paths.pidFile)) fs.unlinkSync(paths.pidFile);
+		return false;
+	}
 	try {
 		process.kill(pid, "SIGTERM");
 	} catch {}
@@ -123,6 +134,22 @@ function stopMihomo() {
 	} catch {}
 	if (fs.existsSync(paths.pidFile)) fs.unlinkSync(paths.pidFile);
 	return true;
+}
+function cleanupChild(child) {
+	try {
+		child.kill("SIGTERM");
+	} catch {
+		return;
+	}
+	const start = Date.now();
+	while (Date.now() - start < 2e3) try {
+		process.kill(child.pid, 0);
+	} catch {
+		return;
+	}
+	try {
+		child.kill("SIGKILL");
+	} catch {}
 }
 function isRunning() {
 	const pid = getPid();
@@ -936,10 +963,6 @@ proxyCmd.command("start [nameOrId]").alias("on").description("Start the mihomo p
 			console.error("❌ Previously used config no longer exists. Please use \"clash-cli config use <name>\".");
 			process.exit(1);
 		}
-	}
-	if (isRunning()) {
-		console.log("⚠️  Proxy is already running. Stopping first...");
-		stopMihomo();
 	}
 	const configPath = getConfigFilePath(config.fileName);
 	try {

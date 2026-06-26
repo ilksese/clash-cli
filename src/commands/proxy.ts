@@ -43,11 +43,6 @@ proxyCmd
       }
     }
 
-    if (isRunning()) {
-      console.log('⚠️  Proxy is already running. Stopping first...');
-      stopMihomo();
-    }
-
     const configPath = getConfigFilePath(config.fileName);
     try {
       const pid = await startMihomo(configPath);
