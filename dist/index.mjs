@@ -242,7 +242,7 @@ async function testBatch(nodes) {
 		}
 	}));
 }
-const checkNodesCmd = new Command("check-nodes").description("Test latency of all proxy nodes in the current config").action(async () => {
+const checkNodesCmd = new Command("check-nodes").description("Test latency of all proxy nodes in the current config").option("--sort <direction>", "Sort by latency: ASC (ascending, default) or DESC (descending)", "ASC").action(async (options) => {
 	if (!isRunning()) {
 		console.error("❌ Proxy is not running. Start it with \"clash-cli proxy start\".");
 		process.exit(1);
@@ -264,11 +264,12 @@ const checkNodesCmd = new Command("check-nodes").description("Test latency of al
 			const results = await testBatch(nodes.slice(i, i + CONCURRENCY));
 			allResults.push(...results);
 		}
+		const sortOrder = options.sort?.toLowerCase() === "desc" ? -1 : 1;
 		allResults.sort((a, b) => {
 			if (a.delay === null && b.delay === null) return 0;
 			if (a.delay === null) return 1;
 			if (b.delay === null) return -1;
-			return a.delay - b.delay;
+			return (a.delay - b.delay) * sortOrder;
 		});
 		const nameWidth = Math.max(...allResults.map((r) => r.name.length));
 		console.log(`${"Proxy".padEnd(nameWidth + 2)}Type            Latency`);

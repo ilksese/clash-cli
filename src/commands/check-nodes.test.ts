@@ -169,4 +169,22 @@ describe('check-nodes', () => {
     assert.ok(jpIndex < usIndex, 'JP-01 should appear before US-01');
     assert.ok(usIndex < sgIndex, 'US-01 should appear before SG-01 (timeout)');
   });
+
+  it('should sort results by latency descending with --sort DESC', async () => {
+    mockProxies();
+
+    const logs: string[] = [];
+    mock.method(console, 'log', (msg: string) => { logs.push(msg); });
+
+    await checkNodesCmd.parseAsync(['node', 'check-nodes', '--sort', 'DESC']);
+
+    const hkIndex = logs.findIndex((l) => l.includes('HK-01'));
+    const jpIndex = logs.findIndex((l) => l.includes('JP-01'));
+    const usIndex = logs.findIndex((l) => l.includes('US-01'));
+    const sgIndex = logs.findIndex((l) => l.includes('SG-01'));
+
+    assert.ok(usIndex < jpIndex, 'US-01 should appear before JP-01 in DESC');
+    assert.ok(jpIndex < hkIndex, 'JP-01 should appear before HK-01 in DESC');
+    assert.ok(usIndex < sgIndex, 'US-01 should appear before SG-01 (timeout)');
+  });
 });
