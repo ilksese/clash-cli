@@ -18,7 +18,7 @@ npm install -g @ryucode/clash-cli
 ### 从源码构建
 
 ```bash
-git clone https://github.com/ryucode/clash-cli.git
+git clone https://github.com/ilksese/clash-cli.git
 cd clash-cli
 npm install
 npm run build
