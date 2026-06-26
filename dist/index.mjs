@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import fs from "node:fs";
+import path from "node:path";
 import { execSync, spawn } from "node:child_process";
 import * as yaml from "js-yaml";
 import os from "node:os";
-import path from "node:path";
+import readline from "node:readline";
 //#region src/lib/paths.ts
 const CLASH_DIR = process.env.CLASH_CLI_HOME || path.join(os.homedir(), ".config", "ryucode", "clash-cli");
 const paths = {
@@ -12,7 +13,8 @@ const paths = {
 	configsFile: path.join(CLASH_DIR, "configs.json"),
 	configsDir: path.join(CLASH_DIR, "configs"),
 	pidFile: path.join(CLASH_DIR, "pid"),
-	currentFile: path.join(CLASH_DIR, "current.json")
+	currentFile: path.join(CLASH_DIR, "current.json"),
+	testDomainsFile: path.join(CLASH_DIR, "test-domains.json")
 };
 function ensureDir(dir) {
 	if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -31,9 +33,13 @@ function checkMihomo() {
 		return false;
 	}
 }
-function startMihomo(configPath) {
+async function startMihomo(configPath, timeout = 2e3) {
 	ensureBaseDirs();
 	stopMihomoIfRunning();
+	const missingGeo = ["geoip.metadb", "geosite.dat"].filter((f) => !fs.existsSync(path.join(paths.configsDir, f)));
+	if (missingGeo.length > 0) console.warn(`⚠️  Missing GeoIP files: ${missingGeo.join(", ")}. Run "clash-cli env init" if mihomo fails.`);
+	const stdoutChunks = [];
+	const stderrChunks = [];
 	const child = spawn("mihomo", [
 		"-d",
 		paths.configsDir,
@@ -41,10 +47,61 @@ function startMihomo(configPath) {
 		configPath
 	], {
 		detached: true,
-		stdio: "ignore"
+		stdio: [
+			"ignore",
+			"pipe",
+			"pipe"
+		]
 	});
-	child.unref();
 	const pid = child.pid;
+	child.stdout?.on("data", (chunk) => {
+		stdoutChunks.push(chunk);
+	});
+	child.stderr?.on("data", (chunk) => {
+		stderrChunks.push(chunk);
+	});
+	const exited = new Promise((resolve) => {
+		child.on("close", (code) => {
+			const log = Buffer.concat(stdoutChunks).toString("utf-8");
+			const errLog = Buffer.concat(stderrChunks).toString("utf-8");
+			resolve({
+				code,
+				log: log + (errLog ? `\nstderr:\n${errLog}` : "")
+			});
+		});
+	});
+	const quickCheck = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve("timeout"), timeout))]);
+	if (quickCheck !== "timeout") {
+		const lines = quickCheck.log.split("\n").filter((l) => l.trim());
+		const msg = (lines.length > 0 ? lines[lines.length - 1] : "") || `mihomo exited with code ${quickCheck.code}`;
+		throw new Error(msg);
+	}
+	const apiPort = getApiPort(configPath);
+	const pollTimeout = 5e3;
+	let apiReady = false;
+	const pollStart = Date.now();
+	while (Date.now() - pollStart < pollTimeout) {
+		try {
+			if ((await fetch(`http://127.0.0.1:${apiPort}/version`, {
+				method: "GET",
+				signal: AbortSignal.timeout(500)
+			})).ok) {
+				apiReady = true;
+				break;
+			}
+		} catch {}
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+	if (!apiReady) {
+		const errLog = Buffer.concat(stderrChunks).toString("utf-8").trim();
+		const msg = errLog ? `mihomo API not ready within ${pollTimeout}ms. stderr: ${errLog}` : `mihomo API not ready within ${pollTimeout}ms on port ${apiPort}. Check config.`;
+		throw new Error(msg);
+	}
+	child.unref();
+	child.stdout?.removeAllListeners("data");
+	child.stderr?.removeAllListeners("data");
+	child.stdout?.destroy();
+	child.stderr?.destroy();
 	fs.writeFileSync(paths.pidFile, String(pid), "utf-8");
 	return pid;
 }
@@ -88,6 +145,31 @@ function getPid() {
 function stopMihomoIfRunning() {
 	if (isRunning()) stopMihomo();
 }
+function getApiPort(configPath) {
+	try {
+		const content = fs.readFileSync(configPath, "utf-8");
+		const parsed = yaml.load(content);
+		if (parsed && typeof parsed["external-controller"] === "string") {
+			const portMatch = parsed["external-controller"].match(/:(\d+)$/);
+			if (portMatch) return parseInt(portMatch[1], 10);
+		}
+	} catch {}
+	return 9090;
+}
+function getProxyPorts(configPath) {
+	try {
+		const content = fs.readFileSync(configPath, "utf-8");
+		const parsed = yaml.load(content);
+		if (parsed) return {
+			httpPort: (typeof parsed["mixed-port"] === "number" ? parsed["mixed-port"] : void 0) ?? (typeof parsed.port === "number" ? parsed.port : 7890),
+			socksPort: typeof parsed["socks-port"] === "number" ? parsed["socks-port"] : 7891
+		};
+	} catch {}
+	return {
+		httpPort: 7890,
+		socksPort: 7891
+	};
+}
 async function apiCall(method, apiPath, port, body) {
 	const url = `http://127.0.0.1:${port}${apiPath}`;
 	const options = {
@@ -97,7 +179,9 @@ async function apiCall(method, apiPath, port, body) {
 	if (body !== void 0) options.body = JSON.stringify(body);
 	const response = await fetch(url, options);
 	if (!response.ok) throw new Error(`Mihomo API error: ${response.status} ${response.statusText}`);
-	return response.json();
+	const text = await response.text();
+	if (!text) return;
+	return JSON.parse(text);
 }
 async function getProxies(port) {
 	return apiCall("GET", "/proxies", port ?? await detectRunningPort());
@@ -108,6 +192,18 @@ async function switchProxy(group, proxy, port) {
 }
 async function detectRunningPort() {
 	return 9090;
+}
+async function testProxyDelay(proxyName, url, port) {
+	const apiPort = port ?? await detectRunningPort();
+	const response = await fetch(`http://127.0.0.1:${apiPort}/proxies/${encodeURIComponent(proxyName)}/delay?url=${encodeURIComponent(url)}&timeout=5000`);
+	if (!response.ok) return null;
+	return response.json();
+}
+async function getMode(port) {
+	return apiCall("GET", "/configs", port ?? await detectRunningPort());
+}
+async function setMode(mode, port) {
+	await apiCall("PUT", "/configs", port ?? await detectRunningPort(), { mode });
 }
 //#endregion
 //#region src/lib/config-store.ts
@@ -268,9 +364,163 @@ configCmd.command("use <nameOrId>").description("Switch to a config by name or I
 	if (isRunning()) {
 		const configPath = getConfigFilePath(config.fileName);
 		stopMihomo();
-		const pid = startMihomo(configPath);
-		console.log(`🔄 Restarted proxy with new config (PID: ${pid})`);
+		try {
+			const pid = await startMihomo(configPath);
+			console.log(`🔄 Restarted proxy with new config (PID: ${pid})`);
+		} catch (err) {
+			console.error(`❌ Failed to restart proxy: ${err instanceof Error ? err.message : err}`);
+		}
 	}
+});
+//#endregion
+//#region src/commands/env.ts
+const FILES = [{
+	name: "geoip.metadb",
+	urlPath: "geoip.metadb"
+}, {
+	name: "geosite.dat",
+	urlPath: "geosite.dat"
+}];
+const SOURCES = {
+	github: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest",
+	jsdelivr: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release"
+};
+const envCmd = new Command("env").description("Manage clash environment (GeoIP/GeoSite databases)");
+envCmd.command("init").description("Download GeoIP/GeoSite database files").option("--source <name>", "Download source: github (default) or jsdelivr", "github").action(async (options) => {
+	const source = options.source.toLowerCase();
+	const baseUrl = SOURCES[source];
+	if (!baseUrl) {
+		console.error(`❌ Unknown source "${options.source}". Available: github, jsdelivr`);
+		process.exit(1);
+	}
+	ensureBaseDirs();
+	for (const file of FILES) {
+		const destPath = `${paths.configsDir}/${file.name}`;
+		if (fs.existsSync(destPath)) {
+			console.log(`⏭  ${file.name} already exists, skipping`);
+			continue;
+		}
+		const url = `${baseUrl}/${file.urlPath}`;
+		process.stdout.write(`⬇  Downloading ${file.name} from ${source} ... `);
+		try {
+			const response = await fetch(url);
+			if (!response.ok) {
+				console.error(`failed (HTTP ${response.status})`);
+				process.exit(1);
+			}
+			const buffer = Buffer.from(await response.arrayBuffer());
+			fs.writeFileSync(destPath, buffer);
+			console.log(`done (${(buffer.length / 1024 / 1024).toFixed(1)} MB)`);
+		} catch (err) {
+			console.error(`failed`);
+			console.error(`   ${err instanceof Error ? err.message : err}`);
+			process.exit(1);
+		}
+	}
+	console.log("✅ Environment initialized");
+});
+envCmd.command("proxy").description("Print proxy environment variables for eval").action(() => {
+	const current = getCurrentConfig();
+	if (!current) {
+		console.error("❌ No current config. Use \"clash-cli config use <name>\" first.");
+		process.exit(1);
+	}
+	const config = getConfig(current.configId);
+	if (!config) {
+		console.error("❌ Current config not found. Please add a config first.");
+		process.exit(1);
+	}
+	const configPath = getConfigFilePath(config.fileName);
+	if (!fs.existsSync(configPath)) {
+		console.error(`❌ Config file not found: ${configPath}`);
+		process.exit(1);
+	}
+	const { httpPort, socksPort } = getProxyPorts(configPath);
+	const line = `export https_proxy=http://127.0.0.1:${httpPort} && export http_proxy=http://127.0.0.1:${httpPort} && export all_proxy=socks5://127.0.0.1:${socksPort}`;
+	console.log(line);
+});
+//#endregion
+//#region src/commands/mode.ts
+const MODES = [
+	"rule",
+	"global",
+	"direct"
+];
+const MODE_LABELS = {
+	rule: "规则模式",
+	global: "全局模式",
+	direct: "直连模式"
+};
+async function runModeInteractive() {
+	let current;
+	try {
+		current = (await getMode()).mode;
+	} catch {
+		console.error("❌ Failed to get current mode. Is the proxy running?");
+		process.exit(1);
+	}
+	console.log(`Current mode: ${current}`);
+	console.log("");
+	console.log("Select outbound mode:");
+	MODES.forEach((m, i) => {
+		const mark = m === current ? " *" : "  ";
+		console.log(`  ${i + 1}) ${m} (${MODE_LABELS[m]})${mark}`);
+	});
+	console.log("");
+	const rl = readline.createInterface({
+		input: process.stdin,
+		output: process.stdout
+	});
+	rl.on("SIGINT", () => {
+		console.log("\n⚠️  Cancelled.");
+		rl.close();
+		process.exit(0);
+	});
+	const answer = await new Promise((resolve) => {
+		rl.question("Enter number (1-3, or press Ctrl+C to cancel): ", (input) => {
+			resolve(input.trim());
+		});
+	});
+	rl.close();
+	if (!answer) {
+		console.log("⚠️  Cancelled.");
+		process.exit(0);
+	}
+	const num = parseInt(answer, 10);
+	if (isNaN(num) || num < 1 || num > MODES.length) {
+		console.log(`❌ Invalid input. Enter a number between 1 and ${MODES.length}.`);
+		process.exit(1);
+	}
+	const mode = MODES[num - 1];
+	if (mode === current) {
+		console.log(`⚠️  Already in ${mode} mode.`);
+		process.exit(0);
+	}
+	await setMode(mode);
+	console.log(`✅ Mode switched to: ${mode} (${MODE_LABELS[mode]})`);
+	process.exit(0);
+}
+const modeCmd = new Command("mode").description("Switch outbound mode (rule / global / direct)").argument("[mode]", "rule, global, or direct").action(async (modeArg) => {
+	if (modeArg) {
+		const mode = modeArg.toLowerCase();
+		if (!MODES.includes(mode)) {
+			console.error(`❌ Unknown mode "${modeArg}". Available: ${MODES.join(", ")}`);
+			process.exit(1);
+		}
+		try {
+			if ((await getMode()).mode === mode) {
+				console.log(`⚠️  Already in ${mode} mode.`);
+				process.exit(0);
+			}
+			await setMode(mode);
+			console.log(`✅ Mode switched to: ${mode} (${MODE_LABELS[mode]})`);
+		} catch (err) {
+			console.error(`❌ Failed to switch mode: ${err instanceof Error ? err.message : String(err)}`);
+			process.exit(1);
+		}
+		return;
+	}
+	await runModeInteractive();
 });
 //#endregion
 //#region src/commands/proxy.ts
@@ -302,10 +552,28 @@ proxyCmd.command("start [nameOrId]").description("Start the mihomo proxy with a 
 		stopMihomo();
 	}
 	const configPath = getConfigFilePath(config.fileName);
-	const pid = startMihomo(configPath);
-	console.log(`✅ Proxy started with config: ${config.name}`);
-	console.log(`   PID: ${pid}`);
-	console.log(`   Config: ${configPath}`);
+	try {
+		const pid = await startMihomo(configPath);
+		const mode = await getMode();
+		console.log(`✅ Proxy started with config: ${config.name}`);
+		console.log(`   PID:   ${pid}`);
+		console.log(`   Mode:  ${mode.mode}`);
+		console.log(`   Config: ${configPath}`);
+		console.log(`   💡 Run "eval "$(clash-cli env proxy)"" to enable proxy in this terminal.`);
+	} catch (err) {
+		console.error(`❌ Failed to start proxy: ${err instanceof Error ? err.message : err}`);
+		process.exit(1);
+	}
+});
+proxyCmd.command("status").description("Show proxy process status").action(() => {
+	const running = isRunning();
+	const current = getCurrentConfig();
+	if (running) {
+		const pid = getPid();
+		console.log("✅ Proxy is running");
+		console.log(`   PID:    ${pid}`);
+	} else console.log("⚠️  Proxy is not running");
+	if (current) console.log(`   Config: ${current.configName} (ID: ${current.configId})`);
 });
 proxyCmd.command("stop").description("Stop the mihomo proxy process").action(() => {
 	if (!isRunning()) {
@@ -383,6 +651,75 @@ async function runSwitch() {
 	console.log(`✅ Switched to: ${parsed.proxy}`);
 }
 //#endregion
+//#region src/commands/test.ts
+const BUILTIN_URLS = [
+	"https://www.google.com",
+	"https://github.com",
+	"https://www.apple.com"
+];
+function readCustomDomains() {
+	ensureBaseDirs();
+	if (!fs.existsSync(paths.testDomainsFile)) return [];
+	try {
+		const raw = fs.readFileSync(paths.testDomainsFile, "utf-8");
+		return JSON.parse(raw);
+	} catch {
+		return [];
+	}
+}
+function writeCustomDomains(domains) {
+	ensureBaseDirs();
+	fs.writeFileSync(paths.testDomainsFile, JSON.stringify(domains, null, 2), "utf-8");
+}
+function normalizeUrl(input) {
+	input = input.trim();
+	if (!/^https?:\/\//i.test(input)) return `https://${input}`;
+	return input;
+}
+const testCmd = new Command("test").description("Test proxy latency").action(runTest);
+testCmd.command("add <domain>").description("Add a custom test domain (e.g. www.example.com or https://example.com)").action((domain) => {
+	const domains = readCustomDomains();
+	const normalized = normalizeUrl(domain);
+	if (domains.includes(normalized)) {
+		console.log(`⚠️  ${normalized} already in test list.`);
+		return;
+	}
+	domains.push(normalized);
+	writeCustomDomains(domains);
+	console.log(`✅ Added test domain: ${normalized}`);
+});
+async function runTest() {
+	const globalProxy = (await getProxies()).proxies["GLOBAL"];
+	if (!globalProxy || !globalProxy.now) {
+		console.error("❌ No active proxy found (GLOBAL group not available).");
+		process.exit(1);
+	}
+	const proxyName = globalProxy.now;
+	const mode = await getMode();
+	const customUrls = readCustomDomains().map(normalizeUrl);
+	const allUrls = [...BUILTIN_URLS, ...customUrls];
+	console.log(`Proxy: ${proxyName}  Mode: ${mode.mode}\n`);
+	let passed = 0;
+	let failed = 0;
+	for (const url of allUrls) {
+		process.stdout.write(`  ${url} ... `);
+		try {
+			const result = await testProxyDelay(proxyName, url);
+			if (result && typeof result.delay === "number") {
+				console.log(`${result.delay} ms`);
+				passed++;
+			} else {
+				console.log("timeout");
+				failed++;
+			}
+		} catch {
+			console.log("error");
+			failed++;
+		}
+	}
+	console.log(`\n✅ ${passed} passed, ❌ ${failed} failed`);
+}
+//#endregion
 //#region src/index.ts
 const program = new Command();
 program.name("clash-cli").description("Manage clash subscriptions and mihomo proxy").version("1.0.0");
@@ -394,7 +731,10 @@ program.hook("preAction", () => {
 	}
 });
 program.addCommand(configCmd);
+program.addCommand(envCmd);
+program.addCommand(modeCmd);
 program.addCommand(proxyCmd);
+program.addCommand(testCmd);
 program.command("switch").description("Select and switch to a proxy node using fzf (requires fzf installed)").action(() => {
 	runSwitch().catch((err) => {
 		console.error(`❌ Error: ${err instanceof Error ? err.message : String(err)}`);

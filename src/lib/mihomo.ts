@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import * as yaml from 'js-yaml';
 import { paths, ensureBaseDirs } from './paths.js';
@@ -16,42 +17,89 @@ export async function startMihomo(configPath: string, timeout = 2000): Promise<n
   ensureBaseDirs();
   stopMihomoIfRunning();
 
+  // Warn about missing GeoIP database files
+  const missingGeo = ['geoip.metadb', 'geosite.dat'].filter(
+    (f) => !fs.existsSync(path.join(paths.configsDir, f)),
+  );
+  if (missingGeo.length > 0) {
+    console.warn(
+      `⚠️  Missing GeoIP files: ${missingGeo.join(', ')}. Run "clash-cli env init" if mihomo fails.`,
+    );
+  }
+
   const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
   const child = spawn('mihomo', ['-d', paths.configsDir, '-f', configPath], {
     detached: true,
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
 
   const pid = child.pid!;
 
-  // Wait briefly to confirm the process is still alive
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdoutChunks.push(chunk);
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderrChunks.push(chunk);
+  });
+
+  // Phase 1: Quick process survival check
   const exited = new Promise<{ code: number | null; log: string }>((resolve) => {
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdoutChunks.push(chunk);
-    });
     child.on('close', (code) => {
       const log = Buffer.concat(stdoutChunks).toString('utf-8');
-      resolve({ code, log });
+      const errLog = Buffer.concat(stderrChunks).toString('utf-8');
+      resolve({ code, log: log + (errLog ? `\nstderr:\n${errLog}` : '') });
     });
   });
 
-  const race = Promise.race([
+  const quickCheck = await Promise.race([
     exited,
     new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), timeout)),
   ]);
 
-  const result = await race;
-
-  if (result !== 'timeout') {
-    const lines = result.log.split('\n').filter((l) => l.trim());
-    const msg = lines.length > 0 ? lines[lines.length - 1] : `mihomo exited with code ${result.code}`;
+  if (quickCheck !== 'timeout') {
+    const lines = quickCheck.log.split('\n').filter((l) => l.trim());
+    const lastLine = lines.length > 0 ? lines[lines.length - 1] : '';
+    const msg = lastLine || `mihomo exited with code ${quickCheck.code}`;
     throw new Error(msg);
   }
 
-  // Process is still running – detach and record PID
+  // Phase 2: API readiness polling
+  const apiPort = getApiPort(configPath);
+  const pollTimeout = 5000;
+  let apiReady = false;
+  const pollStart = Date.now();
+
+  while (Date.now() - pollStart < pollTimeout) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${apiPort}/version`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(500),
+      });
+      if (res.ok) {
+        apiReady = true;
+        break;
+      }
+    } catch {
+      // API not ready yet
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  if (!apiReady) {
+    const errLog = Buffer.concat(stderrChunks).toString('utf-8').trim();
+    const msg = errLog
+      ? `mihomo API not ready within ${pollTimeout}ms. stderr: ${errLog}`
+      : `mihomo API not ready within ${pollTimeout}ms on port ${apiPort}. Check config.`;
+    throw new Error(msg);
+  }
+
+  // Process is running and API is ready – detach and record PID
   child.unref();
   child.stdout?.removeAllListeners('data');
+  child.stderr?.removeAllListeners('data');
   child.stdout?.destroy();
+  child.stderr?.destroy();
   fs.writeFileSync(paths.pidFile, String(pid), 'utf-8');
 
   return pid;
