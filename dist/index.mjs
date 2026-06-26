@@ -243,40 +243,49 @@ async function testBatch(nodes) {
 	}));
 }
 const checkNodesCmd = new Command("check-nodes").description("Test latency of all proxy nodes in the current config").action(async () => {
-	const data = await getProxies();
-	const mode = await getMode();
-	const nodes = Object.entries(data.proxies).filter(([, info]) => isTestable(info.type)).map(([name, info]) => ({
-		name,
-		type: info.type
-	}));
-	if (nodes.length === 0) {
-		console.log("No testable proxy nodes found.");
-		return;
+	if (!isRunning()) {
+		console.error("❌ Proxy is not running. Start it with \"clash-cli proxy start\".");
+		process.exit(1);
 	}
-	console.log(`Testing ${nodes.length} nodes against ${TEST_URL} (mode: ${mode.mode})\n`);
-	const allResults = [];
-	for (let i = 0; i < nodes.length; i += CONCURRENCY) {
-		const results = await testBatch(nodes.slice(i, i + CONCURRENCY));
-		allResults.push(...results);
+	try {
+		const data = await getProxies();
+		const mode = await getMode();
+		const nodes = Object.entries(data.proxies).filter(([, info]) => isTestable(info.type)).map(([name, info]) => ({
+			name,
+			type: info.type
+		}));
+		if (nodes.length === 0) {
+			console.log("No testable proxy nodes found.");
+			return;
+		}
+		console.log(`Testing ${nodes.length} nodes against ${TEST_URL} (mode: ${mode.mode})\n`);
+		const allResults = [];
+		for (let i = 0; i < nodes.length; i += CONCURRENCY) {
+			const results = await testBatch(nodes.slice(i, i + CONCURRENCY));
+			allResults.push(...results);
+		}
+		allResults.sort((a, b) => {
+			if (a.delay === null && b.delay === null) return 0;
+			if (a.delay === null) return 1;
+			if (b.delay === null) return -1;
+			return a.delay - b.delay;
+		});
+		const nameWidth = Math.max(...allResults.map((r) => r.name.length));
+		console.log(`${"Proxy".padEnd(nameWidth + 2)}Type            Latency`);
+		console.log(`${"─".repeat(nameWidth + 2)}${"─".repeat(16)}${"─".repeat(10)}`);
+		let passed = 0;
+		let failed = 0;
+		for (const r of allResults) {
+			const latency = r.delay !== null ? `${r.delay} ms`.padStart(9) : "timeout".padStart(9);
+			console.log(`  ${r.name.padEnd(nameWidth + 2)}${r.type.padEnd(16)}${latency}`);
+			if (r.delay !== null) passed++;
+			else failed++;
+		}
+		console.log(`\n✅ ${passed} passed, ❌ ${failed} failed`);
+	} catch (err) {
+		console.error(`❌ Failed to check nodes: ${err instanceof Error ? err.message : err}`);
+		process.exit(1);
 	}
-	allResults.sort((a, b) => {
-		if (a.delay === null && b.delay === null) return 0;
-		if (a.delay === null) return 1;
-		if (b.delay === null) return -1;
-		return a.delay - b.delay;
-	});
-	const nameWidth = Math.max(...allResults.map((r) => r.name.length));
-	console.log(`${"Proxy".padEnd(nameWidth + 2)}Type            Latency`);
-	console.log(`${"─".repeat(nameWidth + 2)}${"─".repeat(16)}${"─".repeat(10)}`);
-	let passed = 0;
-	let failed = 0;
-	for (const r of allResults) {
-		const latency = r.delay !== null ? `${r.delay} ms`.padStart(9) : "timeout".padStart(9);
-		console.log(`  ${r.name.padEnd(nameWidth + 2)}${r.type.padEnd(16)}${latency}`);
-		if (r.delay !== null) passed++;
-		else failed++;
-	}
-	console.log(`\n✅ ${passed} passed, ❌ ${failed} failed`);
 });
 //#endregion
 //#region src/lib/config-store.ts

@@ -67,6 +67,8 @@ describe('check-nodes', () => {
   before(() => {
     fs.rmSync(TEST_BASE, { recursive: true, force: true });
     ensureBaseDirs();
+    // Mark proxy as running for tests that need it
+    fs.writeFileSync(path.join(TEST_BASE, 'pid'), String(process.pid), 'utf-8');
   });
 
   after(() => {
@@ -76,6 +78,24 @@ describe('check-nodes', () => {
 
   afterEach(() => {
     mock.restoreAll();
+  });
+
+  it('should show friendly error when proxy is not running', async () => {
+    fs.unlinkSync(path.join(TEST_BASE, 'pid'));
+
+    const errors: string[] = [];
+    mock.method(console, 'error', (msg: string) => { errors.push(msg); });
+    const exit = mock.method(process, 'exit', () => { throw new Error('exit'); });
+
+    await assert.rejects(
+      () => checkNodesCmd.parseAsync(['node', 'check-nodes']),
+      /exit/,
+    );
+
+    assert.ok(errors.some((l) => l.includes('Proxy is not running')));
+    exit.mock.restore();
+    // Restore PID file for other tests
+    fs.writeFileSync(path.join(TEST_BASE, 'pid'), String(process.pid), 'utf-8');
   });
 
   it('should test all proxy nodes and show results', async () => {

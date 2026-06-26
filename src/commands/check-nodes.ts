@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { getProxies, getMode, testProxyDelay } from '../lib/mihomo.js';
+import { getProxies, getMode, testProxyDelay, isRunning } from '../lib/mihomo.js';
 
 const TEST_URL = 'https://www.google.com';
 const CONCURRENCY = 5;
@@ -50,8 +50,14 @@ async function testBatch(
 export const checkNodesCmd = new Command('check-nodes')
   .description('Test latency of all proxy nodes in the current config')
   .action(async () => {
-    const data = await getProxies();
-    const mode = await getMode();
+    if (!isRunning()) {
+      console.error('❌ Proxy is not running. Start it with "clash-cli proxy start".');
+      process.exit(1);
+    }
+
+    try {
+      const data = await getProxies();
+      const mode = await getMode();
 
     const nodes = Object.entries(data.proxies)
       .filter(([, info]) => isTestable(info.type))
@@ -94,4 +100,8 @@ export const checkNodesCmd = new Command('check-nodes')
     }
 
     console.log(`\n✅ ${passed} passed, ❌ ${failed} failed`);
+    } catch (err) {
+      console.error(`❌ Failed to check nodes: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
   });
