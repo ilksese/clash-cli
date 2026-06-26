@@ -915,7 +915,7 @@ const modeCmd = new Command("mode").description("Switch outbound mode (rule / gl
 //#endregion
 //#region src/commands/proxy.ts
 const proxyCmd = new Command("proxy").description("Manage mihomo proxy process");
-proxyCmd.command("start [nameOrId]").description("Start the mihomo proxy with a config (or the last-used one)").action(async (nameOrId) => {
+proxyCmd.command("start [nameOrId]").alias("on").description("Start the mihomo proxy with a config (or the last-used one)").action(async (nameOrId) => {
 	let config;
 	if (nameOrId) {
 		const numId = parseInt(nameOrId, 10);
@@ -955,17 +955,25 @@ proxyCmd.command("start [nameOrId]").description("Start the mihomo proxy with a 
 		process.exit(1);
 	}
 });
-proxyCmd.command("status").description("Show proxy process status").action(() => {
+proxyCmd.command("status").description("Show proxy process status").action(async () => {
 	const running = isRunning();
 	const current = getCurrentConfig();
 	if (running) {
 		const pid = getPid();
 		console.log("✅ Proxy is running");
 		console.log(`   PID:    ${pid}`);
+		try {
+			const data = await getProxies();
+			const globalProxy = data.proxies["GLOBAL"];
+			if (globalProxy?.now) {
+				const mainGroup = data.proxies[globalProxy.now];
+				if (mainGroup?.now) console.log(`   Node:   ${mainGroup.now}`);
+			}
+		} catch {}
 	} else console.log("⚠️  Proxy is not running");
 	if (current) console.log(`   Config: ${current.configName} (ID: ${current.configId})`);
 });
-proxyCmd.command("stop").description("Stop the mihomo proxy process").action(() => {
+proxyCmd.command("stop").alias("off").description("Stop the mihomo proxy process").action(() => {
 	if (!isRunning()) {
 		console.log("⚠️  Proxy is not running.");
 		return;

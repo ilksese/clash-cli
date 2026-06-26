@@ -5,13 +5,14 @@ import {
   setCurrentConfig,
   getConfigFilePath,
 } from '../lib/config-store.js';
-import { isRunning, getPid, getMode, startMihomo, stopMihomo } from '../lib/mihomo.js';
+import { isRunning, getPid, getMode, getProxies, startMihomo, stopMihomo } from '../lib/mihomo.js';
 
 export const proxyCmd = new Command('proxy')
   .description('Manage mihomo proxy process');
 
 proxyCmd
   .command('start [nameOrId]')
+  .alias('on')
   .description('Start the mihomo proxy with a config (or the last-used one)')
   .action(async (nameOrId?: string) => {
     let config;
@@ -65,7 +66,7 @@ proxyCmd
 proxyCmd
   .command('status')
   .description('Show proxy process status')
-  .action(() => {
+  .action(async () => {
     const running = isRunning();
     const current = getCurrentConfig();
 
@@ -73,6 +74,19 @@ proxyCmd
       const pid = getPid();
       console.log('✅ Proxy is running');
       console.log(`   PID:    ${pid}`);
+
+      try {
+        const data = await getProxies();
+        const globalProxy = data.proxies['GLOBAL'];
+        if (globalProxy?.now) {
+          const mainGroup = data.proxies[globalProxy.now];
+          if (mainGroup?.now) {
+            console.log(`   Node:   ${mainGroup.now}`);
+          }
+        }
+      } catch {
+        // API unavailable, skip node info
+      }
     } else {
       console.log('⚠️  Proxy is not running');
     }
@@ -84,6 +98,7 @@ proxyCmd
 
 proxyCmd
   .command('stop')
+  .alias('off')
   .description('Stop the mihomo proxy process')
   .action(() => {
     if (!isRunning()) {
