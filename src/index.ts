@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import { checkMihomo } from './lib/mihomo.js';
+import { checkNodesCmd } from './commands/check-nodes.js';
 import { configCmd } from './commands/config.js';
 import { doctorCmd } from './commands/doctor.js';
 import { envCmd } from './commands/env.js';
@@ -28,6 +29,7 @@ program.hook('preAction', (_thisCommand, actionCommand) => {
 
 // Register sub-commands
 program.addCommand(configCmd);
+program.addCommand(checkNodesCmd);
 program.addCommand(doctorCmd);
 program.addCommand(envCmd);
 program.addCommand(modeCmd);

@@ -24,6 +24,7 @@ src/
 │   ├── config-store.ts   # Config CRUD (JSON file + YAML downloads via fetch)
 │   └── mihomo.ts         # check/start/stop mihomo process, REST API helpers, getProxyPorts
 └── commands/
+    ├── check-nodes.ts    # check-nodes — test latency of all proxy nodes
     ├── config.ts         # config list | add <url> | delete <id> | use <name|id>
     ├── env.ts            # env init [--source github|jsdelivr]; env proxy — export proxy env vars
     ├── mode.ts           # mode [rule|global|direct] — switch (interactive if no arg)
