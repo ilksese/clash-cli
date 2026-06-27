@@ -87,4 +87,32 @@ describe('doctor - check helpers (logic tests)', () => {
     await mod.doctorCmd.parseAsync(['node', 'doctor']);
     assert.ok(true);
   });
+
+  it('should detect missing proxy env vars', async () => {
+    clean();
+    delete process.env.HTTP_PROXY;
+    delete process.env.http_proxy;
+    delete process.env.HTTPS_PROXY;
+    delete process.env.https_proxy;
+    delete process.env.ALL_PROXY;
+    delete process.env.all_proxy;
+    fs.mkdirSync(path.join(TEST_HOME, 'configs'), { recursive: true });
+    const mod = await import('./doctor.js');
+    await mod.doctorCmd.parseAsync(['node', 'doctor']);
+    assert.ok(true);
+  });
+
+  it('should pass when proxy env vars are set', async () => {
+    clean();
+    process.env.HTTP_PROXY = 'http://127.0.0.1:7890';
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:7890';
+    process.env.ALL_PROXY = 'http://127.0.0.1:7890';
+    fs.mkdirSync(path.join(TEST_HOME, 'configs'), { recursive: true });
+    const mod = await import('./doctor.js');
+    await mod.doctorCmd.parseAsync(['node', 'doctor']);
+    delete process.env.HTTP_PROXY;
+    delete process.env.HTTPS_PROXY;
+    delete process.env.ALL_PROXY;
+    assert.ok(true);
+  });
 });

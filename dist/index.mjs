@@ -710,6 +710,29 @@ function checkFzf() {
 		};
 	}
 }
+function checkProxyEnv() {
+	const httpProxy = process.env.HTTP_PROXY || process.env.http_proxy;
+	const httpsProxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+	const allProxy = process.env.ALL_PROXY || process.env.all_proxy;
+	if (httpProxy && httpsProxy && allProxy) return {
+		status: "pass",
+		message: `${httpProxy}`
+	};
+	if (!httpProxy && !httpsProxy && !allProxy) return {
+		status: "fail",
+		message: "not set",
+		tip: "Set HTTP_PROXY / HTTPS_PROXY for system proxy. Run \"clash-cli env proxy\" to generate export commands."
+	};
+	const parts = [];
+	if (!httpProxy) parts.push("HTTP_PROXY");
+	if (!httpsProxy) parts.push("HTTPS_PROXY");
+	if (!allProxy) parts.push("ALL_PROXY");
+	return {
+		status: "warn",
+		message: `missing: ${parts.join(", ")}`,
+		tip: "Run \"clash-cli env proxy\" to generate export commands."
+	};
+}
 async function checkApi() {
 	if (!isRunning()) return {
 		status: "pass",
@@ -765,6 +788,10 @@ const doctorCmd = new Command("doctor").description("Diagnose and check the clas
 		{
 			name: "fzf",
 			run: async () => checkFzf()
+		},
+		{
+			name: "Proxy env vars",
+			run: async () => checkProxyEnv()
 		},
 		{
 			name: "API",
